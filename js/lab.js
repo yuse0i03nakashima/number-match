@@ -23,8 +23,8 @@ function makeMusic() {
 
 function start() {
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-  ctx.resume();
-  if (music) music.stop(0.2);
+  ctx.resume().catch(() => {});
+  if (music) music.dispose();
   music = makeMusic();
   music.play();
 }
@@ -50,18 +50,13 @@ for (const [key, m] of Object.entries(SWEET_MELODIES)) {
     for (const x of $('melodies').children) x.classList.toggle('on', x.dataset.key === key);
     showNotes();
     if (m.bpm) { $('bpm').value = m.bpm; $('bpmv').textContent = m.bpm; }
-    if (m.tonic && [...$('key').options].some((o) => Number(o.value) === m.tonic)) { $('key').value = String(m.tonic); if (music) music.setSweetTonic(m.tonic); }
-    else if (music) music.setSweetTonic(null);
-    if (music) {
-      music.setSweetMelody(m.notes, m.length); music.setSweetProgression(m.progression); music.setSweetStyle(m.style);
-      music.sweetBpm = Number($('bpm').value); music.pendingBpm = music.bpmFor('sweet');
-    }
+    if (music && music.playing) start();
   });
   if (key === current) b.classList.add('on');
   $('melodies').appendChild(b);
 }
 showNotes();
-if (SWEET_MELODIES[current].bpm) { $('bpm').value = SWEET_MELODIES[current].bpm; $('bpmv').textContent = SWEET_MELODIES[current].bpm; }   // 既定の候補のテンポを最初から表示に反映
+if (SWEET_MELODIES[current].bpm) { $('bpm').value = SWEET_MELODIES[current].bpm; $('bpmv').textContent = SWEET_MELODIES[current].bpm; }
 
 $('start').addEventListener('click', start);
 $('stop').addEventListener('click', () => { if (music) music.stop(0.3); });
@@ -69,18 +64,18 @@ $('bpm').addEventListener('input', () => {
   $('bpmv').textContent = $('bpm').value;
   if (music) { music.sweetBpm = Number($('bpm').value); music.pendingBpm = music.bpmFor('sweet'); }
 });
-$('key').addEventListener('change', () => { if (music) music.setSweetTonic(null); if (music && music.playing) start(); });
+$('key').addEventListener('change', () => { if (music && music.playing) start(); });
 $('layers').addEventListener('change', () => { if (music) music.setHeat(heatFor(Number($('layers').value))); });
 $('fever').addEventListener('change', () => { if (music) music.setFever($('fever').checked); });
 $('solo').addEventListener('change', () => { if (music) music.melodyOnly = $('solo').checked; });
 $('apply').addEventListener('click', () => {
   try {
     const arr = JSON.parse('[' + $('notes').value.replace(/,\s*$/, '') + ']');
-    if (!Array.isArray(arr) || !arr.every((n) => Array.isArray(n) && n.length === 3 && n.every(Number.isFinite))) throw new Error('形が違います');
+    if (!Array.isArray(arr) || !arr.every((n) => Array.isArray(n) && n.length === 3 && n.every(Number.isFinite))) throw new Error('形式が正しくありません');
     SWEET_MELODIES[current].notes = arr;
     if (music) music.setSweetMelody(arr, SWEET_MELODIES[current].length);
-    $('err').textContent = `適用しました(${arr.length} 音)`;
-  } catch (e) { $('err').textContent = '読めません: ' + e.message; }
+    $('err').textContent = `適用しました（${arr.length} 音）`;
+  } catch (e) { $('err').textContent = '読み込みエラー: ' + e.message; }
 });
 
 setInterval(() => {

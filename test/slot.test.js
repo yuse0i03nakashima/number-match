@@ -89,9 +89,12 @@ test('Slot: 賭け枚数は任意で、有効ラインは枚数で決まる', ()
   assert.equal(slot.start(500).ok, false);                   // 残高不足
 });
 
-test('Slot: toJSON / restore で記録と BONUS が戻る', () => {
+test('Slot: toJSON / restore で記録と BONUS と持ち越しが戻る', () => {
   const slot = new Slot(CONFIG.slot, lcg(1));
-  slot.stats.spins = 12; slot.stats.bigs = 1; slot.bonus = { kind: 'reg', left: 5 }; slot.setBet(3);
+  slot.setBet(3);                                            // BONUS 前に設定した賭け枚数が BONUS 中は固定される
+  slot.stats.spins = 12; slot.stats.bigs = 1; slot.bonus = { kind: 'reg', left: 5 };
+  slot.setBet(500);                                          // BONUS 中の変更は無視される
+  assert.equal(slot.bet, 3);
   const slot2 = new Slot(CONFIG.slot, lcg(1));
   slot2.restore(JSON.parse(JSON.stringify(slot.toJSON())));
   assert.equal(slot2.stats.spins, 12);

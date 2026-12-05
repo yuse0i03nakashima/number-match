@@ -1,4 +1,4 @@
-// 画面の描き直し(DOM)。Board は <button class="cell"> の格子、HUD は数字と記号。
+// 画面の描き直し(DOM)。盤面は <button class="cell"> の格子、HUD は数字と記号。
 // 「状態 → 見た目」の一方向だけ。入力の処理は main.js。
 
 import { WIDTH, rowOf } from './rules.js';
@@ -12,30 +12,47 @@ export class Renderer {
     this.board = this.$('board');
     this.boardWrap = this.$('board-wrap');
     this.fitCells();
+    this.alignGrid();
     addEventListener('resize', () => { this.fitCells(); this.alignGrid(); });
-    this.boardWrap?.addEventListener('scroll', () => this.alignGrid(), { passive: true });
+    if (typeof ResizeObserver !== 'undefined' && this.boardWrap && this.board) {
+      this._ro = new ResizeObserver(() => { this.fitCells(); this.alignGrid(); });
+      this._ro.observe(this.boardWrap);
+      this._ro.observe(this.board);
+    }
+    if (document.fonts?.ready) document.fonts.ready.then(() => { this.fitCells(); this.alignGrid(); });
   }
 
-  // 背景の格子を Board のマスに合わせる(1 マス + 隙間 を周期にし、線が隙間の真ん中に来るよう原点をずらす)
+  /**
+   * 背景の方眼を .board のセル枠と 0px ズレで一致させる。
+   * .board-wrap 基準の offsetLeft / offsetTop を使うため、shake / punch 等の transform の影響を受けない。
+   */
   alignGrid() {
     if (this._alignPending) return;
     this._alignPending = true;
-    // HUD やお題の帯が同じフレームで変わることがあるので、レイアウトが決まってから測る
     requestAnimationFrame(() => {
       this._alignPending = false;
-      const r = this.board.getBoundingClientRect();
+      if (!this.board || !this.boardWrap || this.boardWrap.clientWidth === 0) return;
       const rs = document.documentElement.style;
-      rs.setProperty('--grid-x', `${r.left}px`);
-      rs.setProperty('--grid-y', `${r.top}px`);
+      rs.setProperty('--board-x', `${this.board.offsetLeft}px`);
+      rs.setProperty('--board-y', `${this.board.offsetTop}px`);
     });
   }
 
-  // 画面幅から 1 マスの大きさを決める(9 列が収まる最大、ただし 56px まで)
-  // 数字の大きさはマスの 62%(style.css)。幅 390px のスマホならマス 37px・数字 23px になる。
+  /**
+   * 画面幅から 1 マスの大きさを決める(9 列・gap 0)。
+   * 非整数 DPR(125%/150% 等)でもタイルの累積ズレが起きないようデバイスピクセル境界に揃える。
+   */
   fitCells() {
-    const gutter = 12 * 2, gap = 4 * (WIDTH - 1);
-    const avail = Math.min(innerWidth, 520) - gutter - gap;
-    const size = Math.max(30, Math.min(56, Math.floor(avail / WIDTH)));
+    const wrapW = this.boardWrap?.clientWidth || 0;
+    const avail = wrapW > 0 ? wrapW - 2 : Math.min(innerWidth, 520) - 26;
+    let size = Math.max(32, Math.min(56, Math.floor(avail / WIDTH)));
+    const dpr = globalThis.devicePixelRatio || 1;
+    // 1.25x なら 4 の倍数、1.5x なら 2 の倍数に丸めてサブピクセルの累積ドリフトを防ぐ
+    if (Math.abs(dpr * 4 - Math.round(dpr * 4)) < 0.01 && Math.abs(dpr - Math.round(dpr)) > 0.01) {
+      const step = Math.abs(dpr * 2 - Math.round(dpr * 2)) < 0.01 ? 2 : 4;
+      const snapped = Math.floor(size / step) * step;
+      if (snapped >= 32) size = snapped;
+    }
     document.documentElement.style.setProperty('--cell', size + 'px');
   }
 
@@ -44,13 +61,11 @@ export class Renderer {
     document.documentElement.style.setProperty('--glow', heat.toFixed(2));
   }
 
-  // Score 表示の中心座標(得点が飛んでいく先)
   scoreCenter() {
     const r = this.$('hud-score').getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
 
-  // Board 全体を作り直す。selected / hintPair / flash / scope / specials / あと 1 手行消し予告もここで付ける。
   renderBoard(board, { selected = null, hintPair = null, flashPairs = null, scopeTile = null, addedFrom = null, specials = null } = {}) {
     const flashSet = new Set();
     if (flashPairs) for (const [a, b] of flashPairs) { flashSet.add(a); flashSet.add(b); }
@@ -92,7 +107,6 @@ export class Renderer {
     this.alignGrid();
   }
 
-  // 1〜9 の残数バー。あと 1 手で DIGIT CLEAR できる数字を紫で強調する
   renderDigits(insights) {
     const box = this.$('hud-digits');
     if (!box) return;
@@ -109,7 +123,6 @@ export class Renderer {
 
   cellEl(pos) { return this.board.querySelector(`.cell[data-pos="${pos}"]`); }
 
-  // マスの中心座標(演出の発生位置に使う)
   cellCenter(pos) {
     const el = this.cellEl(pos);
     if (!el) return null;
@@ -124,7 +137,6 @@ export class Renderer {
     return { y: r.top, h: r.height };
   }
 
-  // 選んだマスを伸び縮みさせる(squash & stretch)。board を渡すと視線も示す
   selectCell(pos, board = null) {
     const el = this.cellEl(pos);
     if (!el) return;
@@ -138,12 +150,10 @@ export class Renderer {
     }
   }
 
-  // 視線の表示(ray / reach)を消す
   clearSight() {
     for (const el of this.board.querySelectorAll('.cell.ray, .cell.reach')) el.classList.remove('ray', 'reach');
   }
 
-  // 消えるマスにクラスを付ける(アニメ後に renderBoard で作り直す)
   markRemoving(i, j) {
     for (const p of [i, j]) this.cellEl(p)?.classList.add('removing');
   }
@@ -164,19 +174,18 @@ export class Renderer {
     this.$('hud-stage-label').textContent = def.daily ? `DAILY ${def.dateKey.slice(5)}` : `STAGE ${String(def.stage).padStart(2, '0')}`;
     const gambitNames = game.gambitList?.map((g) => g.name).join('+') ?? '';
     const modeTag = game.classic
-      ? ' · classic'
+      ? ' · CLASSIC'
       : game.hard
-        ? ` · hard${gambitNames ? ' · ' + gambitNames : ''}`
+        ? ` · HARD${gambitNames ? ' · ' + gambitNames : ''}`
         : game.rogue
-          ? ` · rogue${gambitNames ? ' · ' + gambitNames : ''}`
+          ? ` · ROGUE${gambitNames ? ' · ' + gambitNames : ''}`
           : '';
     this.$('hud-world-label').textContent = game.cfg.vsMode
-      ? `vs · ${def.cellsCount} cells`
+      ? `VS · ${def.cellsCount}マス`
       : def.daily
-        ? `daily · ${def.cellsCount} cells`
-        : `world ${game.worldOf(run.stageIndex) + 1}${def.extra ? ' · extra' : ''} · ${def.cellsCount} cells${modeTag}`;
+        ? `DAILY · ${def.cellsCount}マス`
+        : `WORLD ${game.worldOf(run.stageIndex) + 1}${def.extra ? ' · EX' : ''} · ${def.cellsCount}マス${modeTag}`;
     this.$('hud-score').textContent = run.score.toLocaleString('en-US');
-    // CLASSIC に Chain・Heart は無い
     this.$('hud-chain').hidden = game.classic;
     this.$('hud-lives').hidden = game.classic || !!game.cfg.vsMode;
     this.$('hud-mult').textContent = `×${game.multiplier.toFixed(1)}`;
@@ -189,24 +198,22 @@ export class Renderer {
     this.renderHintButton(game);
   }
 
-  // HINT ボタン。Chain 倍率で HINT / FLASH / SCOPE に変わり、残り使用回数を点で示す
   renderHintButton(game) {
     const st = game.stage, tier = game.hintTier;
     const btn = this.$('btn-hint'), label = this.$('btn-hint-label'), sub = this.$('btn-hint-sub');
-    btn.classList.remove('tier-hint', 'tier-flash', 'tier-scope');
+    btn.classList.remove('tier-hint', 'tier-flash', 'tier-scope', 'buy');
     btn.classList.add(`tier-${tier}`);
-    label.textContent = tier.toUpperCase();
-    if (game.inFever) { sub.textContent = `FEVER 時間 −${game.cfg.fever.hintTimeCostMs / 1000} 秒`; btn.disabled = false; return; }
+    const tierLabel = tier === 'hint' ? 'ヒント' : tier.toUpperCase();
+    label.textContent = tierLabel;
+    if (game.inFever) { sub.textContent = `FEVER −${game.cfg.fever.hintTimeCostMs / 1000}秒`; btn.disabled = false; return; }
     const shop = game.shopItems().find((e) => e.item === 'hint');
     if (st.hintsLeft <= 0 && shop && shop.can) {
-      // Hint が尽きたら、Coin があれば BUY HINT に変わる
-      label.textContent = 'BUY HINT';
-      sub.textContent = `${shop.price.toLocaleString('en-US')} coin`;
+      label.textContent = 'ヒント購入';
+      sub.textContent = `${shop.price.toLocaleString('en-US')} コイン`;
       btn.classList.add('buy');
       btn.disabled = false;
       return;
     }
-    btn.classList.remove('buy');
     const total = Math.max(game.cfg.hint.perStage, st.hintsLeft);
     const dots = [];
     for (let k = 0; k < total; k++) dots.push(`<span class="dot${k < st.hintsLeft ? '' : ' off'}"></span>`);
@@ -214,7 +221,6 @@ export class Renderer {
     btn.disabled = st.hintsLeft <= 0;
   }
 
-  // Chain ゲージ(時間で減る)。満タンから空になるまでの残り
   renderGauge(game, now) {
     const ratio = game.gaugeRatio(now);
     const fill = this.$('hud-gauge-fill');
@@ -225,22 +231,28 @@ export class Renderer {
   renderFever(game, now) {
     const box = this.$('hud-fever');
     const on = game.inFever;
+    const changed = box.hidden === on;
     box.hidden = !on;
     document.body.classList.toggle('fever', on);
     if (on) this.$('hud-fever-fill').style.width = `${Math.round(game.feverRatio(now) * 100)}%`;
+    if (changed) this.alignGrid();
   }
 
-  // お題の帯(HUD の下)。進み具合と達成・失敗を示す
   renderQuest(quest) {
     const box = this.$('hud-quest');
     if (!box) return;
-    if (!quest) { box.hidden = true; return; }
+    if (!quest) {
+      if (!box.hidden) { box.hidden = true; this.alignGrid(); }
+      return;
+    }
+    const wasHidden = box.hidden;
     box.hidden = false;
     box.classList.toggle('done', !!quest.done);
     box.classList.toggle('failed', !!quest.failed);
-    const prog = quest.target > 1 ? ` ${Math.min(quest.progress, quest.target)}/${quest.target}` : '';
+    const prog = quest.target > 1 ? ` (${Math.min(quest.progress, quest.target)}/${quest.target})` : '';
     this.$('hud-quest-text').textContent = `${quest.text}${prog}`;
     this.$('hud-quest-mark').textContent = quest.done ? '✓' : quest.failed ? '✗' : '';
+    if (wasHidden) this.alignGrid();
   }
 
   renderLives(lives, max, { lost = false, gained = false } = {}) {
@@ -256,7 +268,6 @@ export class Renderer {
     box.innerHTML = hearts.join('');
   }
 
-  // ADD ボタン。Add が尽きたら、Coin があれば BUY ADD、無ければ GIVE UP に変わる(GIVE UP はメニューからもできる)
   renderAddButton(left, total, game = null) {
     const btn = this.$('btn-add');
     const label = this.$('btn-add-label');
@@ -265,20 +276,19 @@ export class Renderer {
     btn.classList.remove('buy');
     if (left <= 0 && shop && shop.can) {
       btn.classList.remove('ctl-danger'); btn.classList.add('ctl-primary', 'buy');
-      label.textContent = 'BUY ADD';
-      sub.textContent = `${shop.price.toLocaleString('en-US')} coin · GIVE UP はメニュー`;
+      label.textContent = '追加購入';
+      sub.textContent = `${shop.price.toLocaleString('en-US')} コイン`;
     } else if (left <= 0 && game && game.cfg.vsMode) {
-      // VS: Add が尽きたら得点を確定して終わる
       btn.classList.remove('ctl-primary'); btn.classList.add('ctl-danger');
-      label.textContent = 'FINISH';
-      sub.textContent = '得点を確定して終了';
+      label.textContent = '終了する';
+      sub.textContent = 'スコア確定';
     } else if (left <= 0) {
       btn.classList.remove('ctl-primary'); btn.classList.add('ctl-danger');
-      label.textContent = 'GIVE UP';
-      sub.textContent = game && game.classic ? '得点は半分残る' : 'Heart −1 · 得点は半分残る';
+      label.textContent = 'ギブアップ';
+      sub.textContent = game && game.classic ? 'スコア半分残る' : '♥−1 · 半分残る';
     } else {
       btn.classList.add('ctl-primary'); btn.classList.remove('ctl-danger');
-      label.textContent = '＋ ADD';
+      label.textContent = '＋ 追加';
       const dots = [];
       for (let k = 0; k < total; k++) dots.push(`<span class="dot${k < left ? '' : ' off'}"></span>`);
       sub.innerHTML = `<span class="stock">${dots.join('')}</span>`;
@@ -291,14 +301,13 @@ export class Renderer {
     el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
   }
 
-  toast(text, ms = 1800) {
+  toast(text, ms = 2000) {
     const el = this.$('toast');
     el.textContent = text; el.hidden = false; el.classList.add('show');
     clearTimeout(this._toastTimer);
     this._toastTimer = setTimeout(() => el.classList.remove('show'), ms);
   }
 
-  // ---------- オーバーレイ ----------
   showOverlay(html) {
     const ov = this.$('overlay');
     this.$('overlay-card').innerHTML = html;
@@ -307,7 +316,6 @@ export class Renderer {
   }
   hideOverlay() { this.$('overlay').hidden = true; }
 
-  // Star を順番に出す
   animateStars(card, count) {
     const stars = card.querySelectorAll('.star');
     stars.forEach((s, k) => {

@@ -28,7 +28,7 @@
 
 import { validPairs, removePair, collapseRows, isCleared, matches, connected, rows, numbers, rowOf, WIDTH } from './rules.js';
 import { pathInfo, difficultyMult, speedTier } from './scoring.js';
-import { chooseAddition } from './solver.js';
+import { chooseAddition, seededRand } from './solver.js';
 import { makeQuest, updateQuest } from './quest.js';
 import { GAMBITS, composeConfig, pickGambits } from './gambit.js';
 
@@ -199,7 +199,7 @@ export class Game {
     const cfg = this.cfg, st = this.stage;
     if (st && st.status === 'play') {
       if (st.addsUsed === 0 && !(st.addsBought)) {
-        const adds = this.hard ? cfg.hard.addsPerStage : Math.max(1, this.stageDef.adds + (cfg.bonusAddsDelta ?? 0));
+        const adds = this.hard ? cfg.hard.addsPerStage : Math.max(0, this.stageDef.adds + (cfg.bonusAddsDelta ?? 0));
         st.addsLeft = adds; st.addsTotal = adds;
       }
       if (st.hintsUsed === 0 && !(st.hintsBought)) st.hintsLeft = cfg.hint.perStage;
@@ -311,7 +311,7 @@ export class Game {
   /** 必殺技の一覧 [{ skill, price, can }]。can は Coin が足りて Stage 中のとき。 */
   skillItems() {
     const st = this.stage, p = this.cfg.skill[this.mode] ?? {}, out = [];
-    if (!st || st.status !== 'play') return out;
+    if (!st || st.status !== 'play' || this.cfg.vsMode || this.cfg.dailyChallenge) return out;
     for (const [skill, price] of Object.entries(p)) out.push({ skill, price, can: this.coins >= price });
     return out;
   }
@@ -338,19 +338,55 @@ export class Game {
     if (sk.type === 'line') {
       const r = rowOf(pos);
       const before = b.slice();
-      for (let p = r * WIDTH; p < Math.min(b.length, (r + 1) * WIDTH); p++) before[p] = 0;
+      const rowEnd = Math.min(b.length, (r + 1) * WIDTH);
+      const removedDigits = new Set();
+      const spMap = st.specials ?? {};
+      let goldHits = 0, fuseHits = 0;
+      for (let p = r * WIDTH; p < rowEnd; p++) {
+        if (before[p] !== 0) removedDigits.add(before[p]);
+        const sp = spMap[p];
+        if (sp?.type === 'gold') goldHits += 1;
+        if (sp?.type === 'fuse' && sp.left > 0) fuseHits += 1;
+        before[p] = 0;
+      }
       const after = collapseRows(before);
+      const nextSpecialsRaw = {};
+      for (const [k, sp] of Object.entries(spMap)) {
+        const p = Number(k);
+        if (rowOf(p) === r) continue;
+        if (sp.type === 'fuse') {
+          if (sp.left > 1) nextSpecialsRaw[p] = { type: 'fuse', left: sp.left - 1 };
+        } else {
+          nextSpecialsRaw[p] = sp;
+        }
+      }
       const mult = this.multiplier, feverMult = st.fever ? this.cfg.fever.pointMult : 1;
-      const points = Math.round(this.cfg.score.rowClear * mult * feverMult);
+      const goldMult = goldHits > 0 ? Math.pow(this.cfg.special?.goldMult ?? 2, goldHits) : 1;
+      const leftSet = new Set(numbers(after));
+      const digitsCleared = [...removedDigits].filter((d) => !leftSet.has(d)).sort();
+      const rowPoints = Math.round(this.cfg.score.rowClear * mult * feverMult * goldMult);
+      const digitPoints = digitsCleared.length > 0
+        ? Math.round((this.classic ? this.cfg.classic.digitClear : this.cfg.score.digitClear) * digitsCleared.length * mult * feverMult * goldMult)
+        : 0;
+      const fusePoints = fuseHits > 0 ? Math.round((this.cfg.special?.fuseBonus ?? 300) * fuseHits * mult * feverMult * goldMult) : 0;
+      const goldCoins = goldHits > 0 && !this.cfg.vsMode ? (this.cfg.special?.goldCoins ?? 100) * goldHits : 0;
+      const points = rowPoints + digitPoints + fusePoints;
       this.coins -= sk.price;
+      if (goldCoins > 0) this.coins += goldCoins;
       st.coinUsed = true;
+      st.skillUsed = true;
       st.skill = null; st.selected = null; st.hintPair = null; st.scope = null;
+      st.lastRemoveAt = now; st.decayed = 0;
       st.stageScore += points; this.run.score += points;
       st.board = after;
-      st.specials = shiftSpecials(st.specials, [r]);
+      st.specials = shiftSpecials(nextSpecialsRaw, [r]);
+      const otherDigitClearedBefore = st.firstDigitCleared !== null;
+      if (digitsCleared.length && st.firstDigitCleared === null) st.firstDigitCleared = digitsCleared[0];
+      const questUpdate = updateQuest(st.quest, { type: 'remove', chain: st.chain, chainBefore: st.chain, digitsCleared, path: null, otherDigitClearedBefore });
       st.history.push({ type: 'skill', skill: 'line', board: b, row: r, points, price: sk.price });
-      const events = [{ type: 'skillLine', row: r, points, price: sk.price, coins: this.coins, boardBefore: before, board: after, mult, chain: st.chain, heat: this.heat }];
-      events.push(...this.afterBoardChange());
+      const events = [{ type: 'skillLine', row: r, points, rowPoints, digitPoints, fusePoints, goldHits, goldCoins, fuseHits, digitsCleared, price: sk.price, coins: this.coins, boardBefore: before, board: after, mult, chain: st.chain, heat: this.heat }];
+      if (questUpdate.changed) events.push(this.questEvent(questUpdate));
+      events.push(...this.afterBoardChange(now));
       this.save();
       return events;
     }
@@ -361,6 +397,7 @@ export class Game {
     if (!matches(b[i], b[j])) { const prev = sk.first; sk.first = pos; st.selected = pos; return [{ type: 'invalid', from: prev, to: pos }, { type: 'select', pos }]; }
     this.coins -= sk.price;
     st.coinUsed = true;
+    st.skillUsed = true;
     const price = sk.price;
     st.skill = null;
     st.history.push({ type: 'skill', skill: 'snipe', price });
@@ -370,6 +407,18 @@ export class Game {
   }
   get stage() { return this.run?.stage ?? null; }
   get stageDef() { return this.run ? this.stages[this.run.stageIndex] : null; }
+  maxChainSteps() {
+    const c = this.cfg.chain;
+    return Math.max(1, Math.ceil((c.max - 1) / c.step));
+  }
+  clampChain(v) {
+    return Math.max(0, Math.min(this.maxChainSteps(), v));
+  }
+  clearAddMultFor(addsUsed) {
+    const table = this.cfg.score.clearAddMult;
+    if (!Array.isArray(table) || table.length === 0) return 1;
+    return table[Math.min(Math.max(0, addsUsed), table.length - 1)] ?? 1;
+  }
   multiplierFor(chain) {
     if (this.classic) return 1;
     const c = this.cfg.chain;
@@ -424,15 +473,15 @@ export class Game {
     return this.startStage();
   }
 
-  startStage(carry = null, now = Date.now()) {
+  startStage(carry = null, now = Date.now(), { isRetry = false } = {}) {
     const def = this.stageDef;
     const attempt = this.progress.attempts[def.stage] ?? 0;
     const variant = def.boards[attempt % def.boards.length];
     // carry があれば前の Stage の Chain・FEVER を持ち越す(Board を全部消して続けるとき)。
-    // World の最初の Stage では、前の World で残した Add の投資分(run.investChain)を開始 Chain に足す
-    const worldStart = this.run.stageIndex % this.cfg.worldSize === 0;
+    // World の最初の Stage では、前の World で残した Add の投資分(run.investChain)を開始 Chain に足す(Retry 時は再発火しない)
+    const worldStart = !isRetry && this.run.stageIndex % this.cfg.worldSize === 0;
     const invest = worldStart ? (this.run.investChain ?? 0) : 0;
-    const chain = Math.max(carry ? carry.chain : 0, invest);
+    const chain = this.clampChain(Math.max(carry ? carry.chain : 0, invest));
     if (worldStart) {
       // CLASSIC の投資は「次の World の各 Stage の Add +N」。World の最初に受け取り、World の間ずっと効く
       this.run.bonusAdds = this.classic ? (this.run.investAdds ?? 0) : 0;
@@ -457,12 +506,21 @@ export class Game {
         }
       }
     }
-    const fever = carry && carry.fever ? { until: carry.fever.until, startedAt: carry.fever.startedAt ?? now } : null;
+    let fever = null;
+    if (carry && carry.fever) {
+      if (carry.fever.remainMs !== undefined) {
+        if (carry.fever.remainMs > 0) {
+          fever = { until: now + carry.fever.remainMs, startedAt: now - (carry.fever.elapsedMs ?? 0) };
+        }
+      } else {
+        fever = { until: carry.fever.until, startedAt: carry.fever.startedAt ?? now };
+      }
+    }
     const addsTotal = this.classic
       ? this.cfg.classic.addsPerStage + (this.run.bonusAdds ?? 0)
       : this.hard
         ? this.cfg.hard.addsPerStage
-        : Math.max(1, def.adds + (this.cfg.bonusAddsDelta ?? 0));
+        : Math.max(0, def.adds + (this.cfg.bonusAddsDelta ?? 0));
     const board = variant.cells.slice();
     this.run.stage = {
       board,
@@ -470,6 +528,7 @@ export class Game {
       addsLeft: addsTotal,
       addsTotal,
       addsUsed: 0,
+      cellsAdded: 0,
       hintsLeft: this.cfg.hint.perStage,
       hintsUsed: 0,
       chain,
@@ -481,6 +540,8 @@ export class Game {
       lastRemoveAt: chain > 0 ? now : null,   // 前の消去の時刻(速さ Bonus と Chain ゲージ用)
       decayed: 0,            // 前の消去から Chain が減った回数
       fever,                 // FEVER 中なら { until, startedAt }
+      pausedAt: null,        // ポーズ開始時刻(resume 時に経過時間だけ平行移動する)
+      skillUsed: false,
       status: 'play',        // play | clear | failed | runOver | complete
       history: [],           // 感想戦用の手の記録(review.js が読む)
       maxChain: chain,       // この Stage の最高 Chain
@@ -495,14 +556,39 @@ export class Game {
     return events;
   }
 
-  /** 中断から戻ったとき。離れていた時間で Chain が減ったり速さ Bonus が付いたりしないようにする。 */
-  resume(now) {
+  /** ポーズ開始。resume 時に離れていた時間だけ時計を平行移動し、ゲージや FEVER を不正に増やさない。 */
+  pause(now = Date.now()) {
     const st = this.stage;
     if (!st || st.status !== 'play') return;
-    if (st.fever) st.fever.until = now + this.cfg.fever.durationMs * 0.5;
-    st.lastRemoveAt = st.chain > 0 ? now : null;
-    st.decayed = 0;
-    st.flashUntil = null;
+    if (st.pausedAt === null || st.pausedAt === undefined) {
+      st.pausedAt = now;
+      this.save();
+    }
+  }
+
+  /** 中断から戻ったとき。離れていた時間だけタイマーを平行移動する(FEVER 延長や FAST 抜け道を防ぐ)。 */
+  resume(now = Date.now()) {
+    const st = this.stage;
+    if (!st || st.status !== 'play') return;
+    if (st.pausedAt !== null && st.pausedAt !== undefined) {
+      const delta = Math.max(0, now - st.pausedAt);
+      if (st.fever) {
+        st.fever.until += delta;
+        if (st.fever.startedAt !== undefined) st.fever.startedAt += delta;
+      }
+      if (st.lastRemoveAt !== null) st.lastRemoveAt += delta;
+      if (st.flashUntil !== null) st.flashUntil += delta;
+      st.pausedAt = null;
+    } else {
+      // リロード復帰など pausedAt が無い場合: 離れていた間の Chain 減衰だけ防ぎ、FEVER は不正延長しない
+      if (st.fever && st.fever.until <= now) {
+        st.fever = null;
+        st.chain = Math.floor(st.chain * this.cfg.fever.endChainRatio);
+      }
+      st.lastRemoveAt = st.chain > 0 ? now : null;
+      st.decayed = 0;
+      st.flashUntil = null;
+    }
     this.save();
   }
 
@@ -579,8 +665,9 @@ export class Game {
     const before = st.chain;
     if (st.scope.misses === 1) {
       st.chain = Math.max(0, st.chain - h.scopeMissChain);
+      const qb = updateQuest(st.quest, { type: 'break' });
       this.save();
-      return [{ type: 'scopeMiss', misses: 1, from: before, chain: st.chain, mult: this.multiplier }];
+      return [{ type: 'scopeMiss', misses: 1, from: before, chain: st.chain, mult: this.multiplier }, ...(qb.changed ? [this.questEvent(qb)] : [])];
     }
     st.chain = Math.floor(st.chain * h.scopeBreakRatio);
     st.scope = null;
@@ -649,13 +736,14 @@ export class Game {
     const left = new Set(numbers(after));
     const digitsCleared = [...new Set([b[i], b[j]])].filter((d) => !left.has(d)).sort();
 
-    // Chain: 補助を受けた Pair(HINT / SCOPE)は増えない。それ以外は +1(+ GAMBIT パーク)
+    // Chain: 補助を受けた Pair(HINT / SCOPE)は増えない。それ以外は +1(+ GAMBIT パーク)。上限でクランプし無限 FEVER を防ぐ
     const assisted = hinted || scoped;
     const chainBefore = st.chain;
     if (!assisted) {
-      st.chain += 1;
-      if (clearedRows.length > 0 && cfg.perks?.lineExtraChain) st.chain += cfg.perks.lineExtraChain;
-      if (digitsCleared.length > 0 && cfg.perks?.digitExtraChain) st.chain += cfg.perks.digitExtraChain;
+      let nextChain = st.chain + 1;
+      if (clearedRows.length > 0 && cfg.perks?.lineExtraChain) nextChain += cfg.perks.lineExtraChain;
+      if (digitsCleared.length > 0 && cfg.perks?.digitExtraChain) nextChain += cfg.perks.digitExtraChain;
+      st.chain = this.clampChain(nextChain);
     }
     st.maxChain = Math.max(st.maxChain ?? 0, st.chain);
     this.run.maxChain = Math.max(this.run.maxChain ?? 0, st.chain);
@@ -666,7 +754,8 @@ export class Game {
       const cap = (st.fever.startedAt ?? now) + cfg.fever.maxTotalMs;
       const addMs = cfg.fever.extendMs
         + (fuseHits > 0 ? (cfg.special?.fuseFeverExtendMs ?? 0) * fuseHits : 0)
-        + (clearedRows.length > 0 ? (cfg.perks?.lineFeverExtendMs ?? 0) : 0);
+        + (clearedRows.length > 0 ? (cfg.perks?.lineFeverExtendMs ?? 0) : 0)
+        + (digitsCleared.length > 0 ? (cfg.perks?.digitFeverExtendMs ?? 0) : 0);
       const extended = Math.max(st.fever.until, Math.min(st.fever.until + addMs, cap));
       feverExtendMs = extended - st.fever.until;
       st.fever.until = extended;
@@ -677,7 +766,7 @@ export class Game {
     const pairPoints = Math.round(cfg.score.pairBase * diff.mult * mult * speed.mult * feverMult * hintedRatio * goldMult) + pathBonus;
     const rowPoints = Math.round(cfg.score.rowClear * clearedRows.length * clearedRows.length * mult * feverMult * goldMult);
     const digitPoints = Math.round((this.classic ? cfg.classic.digitClear : cfg.score.digitClear) * digitsCleared.length * mult * feverMult * goldMult);
-    const fusePoints = fuseHits > 0 ? Math.round((cfg.special?.fuseBonus ?? 300) * fuseHits * mult * feverMult) : 0;
+    const fusePoints = fuseHits > 0 ? Math.round((cfg.special?.fuseBonus ?? 300) * fuseHits * mult * feverMult * goldMult) : 0;
     const goldCoins = goldHits > 0 && !cfg.vsMode ? (cfg.special?.goldCoins ?? 100) * goldHits : 0;
     if (goldCoins > 0) this.coins += goldCoins;
     const points = pairPoints + rowPoints + digitPoints + fusePoints;
@@ -685,10 +774,15 @@ export class Game {
     this.run.score += points;
     st.selected = null;
     st.board = after;
-    st.history.push({ type: 'remove', board: b, i, j, points, chain: st.chain, chainBefore, mult, clearedRows, digitsCleared, hinted, scoped });
+    st.history.push({ type: 'remove', board: b, i, j, points, chain: st.chain, chainBefore, mult, clearedRows, digitsCleared, hinted, scoped, specials: { ...spMap }, fever: !!st.fever });
     const otherDigitClearedBefore = st.firstDigitCleared !== null;
     if (digitsCleared.length && st.firstDigitCleared === null) st.firstDigitCleared = digitsCleared[0];
-    const questUpdate = updateQuest(st.quest, { type: 'remove', chain: st.chain, chainBefore, digitsCleared, path: info, otherDigitClearedBefore });
+    let scopeBreakQuest = null;
+    if (scopeBroken) {
+      const qb = updateQuest(st.quest, { type: 'break' });
+      if (qb.changed) scopeBreakQuest = this.questEvent(qb);
+    }
+    const questUpdate = updateQuest(st.quest, { type: 'remove', chain: st.chain, chainBefore, digitsCleared, path: info, otherDigitClearedBefore, scopeBroken });
 
     const labels = skill ? ['SNIPE SHOT'] : [...diff.labels];
     if (scoped) labels.push('SCOPE');
@@ -700,22 +794,23 @@ export class Game {
       fever: !!st.fever, feverExtendMs, feverUntil: st.fever?.until ?? null, hinted, scoped, scopeBroken, skill,
     });
     if (scopeBroken) events.push({ type: 'scopeEnd', reason: 'ignored', chain: st.chain, mult: this.multiplier });
+    if (scopeBreakQuest) events.push(scopeBreakQuest);
     if (questUpdate.changed) events.push(this.questEvent(questUpdate));
     // 倍率が上限に達したら FEVER 開始
     if (!this.classic && !st.fever && mult >= cfg.chain.max) {
       st.fever = { until: now + cfg.fever.durationMs, startedAt: now };
       events.push({ type: 'feverStart', until: st.fever.until, durationMs: cfg.fever.durationMs });
     }
-    events.push(...this.afterBoardChange());
+    events.push(...this.afterBoardChange(now));
     this.save();
     return events;
   }
 
   // Board が変わった後の判定: Clear だけを見る。Dead End はプレイヤーが Add / Hint を押したときに分かる。
-  // CLASSIC は本家と同じく Dead End をすぐ知らせ、Add も無ければその場で Stage 失敗(Heart は減らない)。
-  afterBoardChange() {
+  // CLASSIC は Dead End をすぐ知らせ、Add も無ければその場で Stage 失敗(Heart は減らない)。
+  afterBoardChange(now = Date.now()) {
     const st = this.stage;
-    if (isCleared(st.board)) return this.stageClear();
+    if (isCleared(st.board)) return this.stageClear(now);
     if (this.classic && validPairs(st.board).length === 0) {
       if (st.addsLeft > 0) return [{ type: 'deadEnd', addsLeft: st.addsLeft }];
       return this.stageFailed('deadEnd', this.cfg.classic.failKeepRatio);
@@ -729,27 +824,36 @@ export class Game {
     if (st.addsLeft <= 0) return this.giveUp();          // ボタンは GIVE UP になっている
     const stuck = this.isStuck;
     const oldLength = st.board.length;
+    const restCount = numbers(st.board).length;
     const chainBefore = st.chain;
-    // 足す数字は残っている数字そのもの(本家と同じ)。並びは「Add なしで全消しできる」と確かめられたものを選ぶ
-    const added = chooseAddition(st.board);
-    st.history.push({ type: 'add', board: st.board, stuckBefore: stuck, chainBefore, chainAfter: stuck ? Math.floor(st.chain * cfg.stuck.addKeepRatio) : 0, multBefore: this.multiplierFor(chainBefore) });
+    const hadFever = !!st.fever;
+    const rand = (cfg.vsMode || cfg.dailyChallenge) ? seededRand(st.board, (st.addsUsed ?? 0) + 1) : Math.random;
+    const added = chooseAddition(st.board, { rand });
+    const nextChain = this.clampChain(stuck ? Math.floor(st.chain * cfg.stuck.addKeepRatio) : 0);
+    st.history.push({ type: 'add', board: st.board, stuckBefore: stuck, chainBefore, chainAfter: nextChain, multBefore: this.multiplierFor(chainBefore) });
     st.board = added.board;
     st.addsLeft -= 1;
     st.addsUsed += 1;
-    // Dead End からの Add は仕方ないので控えめ(Chain を一部残す)。Pair が残っていたのに押すと途切れる
-    st.chain = stuck ? Math.floor(st.chain * cfg.stuck.addKeepRatio) : 0;
+    st.cellsAdded = (st.cellsAdded ?? 0) + restCount;
+    // Dead End からの Add は控えめ(Chain を一部残す)。Pair が残っていたのに押すと途切れる。FEVER 中の Add は FEVER を終了
+    st.chain = nextChain;
+    st.fever = null;
     st.selected = null; st.skill = null;
     st.hintPair = null; st.scope = null; st.flashUntil = null;
     st.lastRemoveAt = st.chain > 0 ? now : null;
     st.decayed = 0;
     const qa = updateQuest(st.quest, { type: 'break' });
-    const events = [{
-      type: 'add', oldLength, newLength: st.board.length, addsLeft: st.addsLeft, board: st.board,
+    const addedFrom = added.board.length - restCount;
+    const events = [];
+    if (hadFever) events.push({ type: 'feverEnd', chain: st.chain, mult: this.multiplier, reason: 'add' });
+    events.push({
+      type: 'add', oldLength, addedFrom, newLength: st.board.length, addsLeft: st.addsLeft, board: st.board,
       arrangement: added.arrangement, solvable: added.checked && added.arrangement !== 'fallback',
       stuckBefore: stuck, chainBefore, chainAfter: st.chain,
       multBefore: this.multiplierFor(chainBefore), multAfter: this.multiplier,
-    }];
+    });
     if (qa.changed) events.push(this.questEvent(qa));
+    events.push(...this.afterBoardChange(now));
     this.save();
     return events;
   }
@@ -795,28 +899,46 @@ export class Game {
       const before = st.chain;
       st.history.push({ type: 'hint', board: st.board.slice(), tier, stuck: true, chain: before });
       st.chain = Math.floor(st.chain * h.stuckKeepRatio);
+      if (st.chain === 0) st.lastRemoveAt = null;
       st.scope = null; st.hintPair = null;
       const penalty = Math.min(st.stageScore, cfg.score.hintWhenStuck);
       st.stageScore -= penalty; this.run.score -= penalty;
+      const qh = updateQuest(st.quest, { type: 'hint' });
+      const qb = updateQuest(st.quest, { type: 'break' });
+      const feverEndEvs = st.fever && st.fever.until <= now ? this.tick(now) : [];
       this.save();
-      return [{ type: 'noHint', penalty, addsLeft: st.addsLeft, blind: false, tier, from: before, chain: st.chain, mult: this.multiplier, hintsLeft: st.hintsLeft }];
+      return [
+        { type: 'noHint', penalty, addsLeft: st.addsLeft, blind: false, tier, from: before, chain: st.chain, mult: this.multiplier, hintsLeft: st.hintsLeft },
+        ...(qh.changed ? [this.questEvent(qh)] : []),
+        ...(qb.changed ? [this.questEvent(qb)] : []),
+        ...feverEndEvs,
+      ];
+    }
+
+    // すでに HINT / SCOPE が表示中なら無駄に再消費せずそのまま再通知
+    if (tier === 'hint' && st.hintPair && pairs.some(([a, b]) => a === st.hintPair[0] && b === st.hintPair[1])) {
+      return [{ type: 'hint', tier, pair: st.hintPair, hintsLeft: st.hintsLeft }];
+    }
+    if (tier === 'scope' && st.scope && st.board[st.scope.tile] !== 0) {
+      return [{ type: 'scope', tier, tile: st.scope.tile, remaining: pairs.length, hintsLeft: st.hintsLeft, fever: !!st.fever }];
     }
 
     if (!this.payHint(now)) return [{ type: 'noHints', tier }];
+    const feverEndEvs = st.fever && st.fever.until <= now ? this.tick(now) : [];
     st.history.push({ type: 'hint', board: st.board.slice(), tier, stuck: false, chain: st.chain });
     const qh = updateQuest(st.quest, { type: 'hint' });
     const questEvents = qh.changed ? [this.questEvent(qh)] : [];
     if (tier === 'hint') {
       st.hintPair = pairs[Math.floor(Math.random() * pairs.length)];
       this.save();
-      return [{ type: 'hint', tier, pair: st.hintPair, hintsLeft: st.hintsLeft }, ...questEvents];
+      return [{ type: 'hint', tier, pair: st.hintPair, hintsLeft: st.hintsLeft }, ...questEvents, ...feverEndEvs];
     }
     if (tier === 'flash') {
       st.flashUntil = now + h.flashMs;
       // ゲージを半分に: 猶予の半分が過ぎたことにする
       if (st.chain > 0) { st.lastRemoveAt = now - cfg.chain.decayGraceMs * (1 - h.flashGaugeRatio); st.decayed = 0; }
       this.save();
-      return [{ type: 'flash', tier, pairs, until: st.flashUntil, hintsLeft: st.hintsLeft }, ...questEvents];
+      return [{ type: 'flash', tier, pairs, until: st.flashUntil, hintsLeft: st.hintsLeft }, ...questEvents, ...feverEndEvs];
     }
     // scope: 相手のいるタイルを 1 枚。相手が少ないタイルを選ぶ(探しがいがある)
     const count = new Map();
@@ -825,7 +947,7 @@ export class Game {
     const tile = tiles[Math.floor(Math.random() * Math.min(3, tiles.length))][0];
     st.scope = { tile, misses: 0 };
     this.save();
-    return [{ type: 'scope', tier, tile, remaining: pairs.length, hintsLeft: st.hintsLeft, fever: !!st.fever }, ...questEvents];
+    return [{ type: 'scope', tier, tile, remaining: pairs.length, hintsLeft: st.hintsLeft, fever: !!st.fever }, ...questEvents, ...feverEndEvs];
   }
 
   // GIVE UP = 分かったうえでの失敗。Stage 得点の半分は残る
@@ -838,18 +960,23 @@ export class Game {
   }
 
   // ---------- 結果 ----------
-  rankFor(stageScore) {
+  rankFor(stageScore, addedCells = 0) {
     const r = this.cfg.rank, def = this.stageDef;
     const perCell = this.classic ? this.cfg.classic.rankPerCell : r.perCell;
-    const ratio = stageScore / (def.cellsCount * perCell);
+    const totalCells = Math.max(1, def.cellsCount + addedCells);
+    const ratio = stageScore / (totalCells * perCell);
     return ratio >= r.S ? 'S' : ratio >= r.A ? 'A' : ratio >= r.B ? 'B' : 'C';
   }
 
-  stageClear() {
+  stageClear(now = Date.now()) {
     const st = this.stage, def = this.stageDef, cfg = this.cfg;
-    // Perfect: Add なしで Clear。CLASSIC は Hint も使わないこと
-    const perfect = st.addsUsed === 0 && (!this.classic || st.hintsUsed === 0);
+    const playScore = st.stageScore;
+    // Perfect: Add なし・必殺技なしで Clear。CLASSIC は Hint も使わないこと
+    const perfect = st.addsUsed === 0 && !st.skillUsed && (!this.classic || st.hintsUsed === 0);
     const stars = perfect ? 3 : st.addsUsed <= 1 ? 2 : 1;
+    // Add なし/少 Add のクリアボーナス倍率(プラスの報酬: 0 回で ×3.0、1 回で ×1.5、2 回以上は ×1.0)
+    const addClearMult = this.clearAddMultFor(st.addsUsed);
+    const addClearBonus = Math.round(playScore * (addClearMult - 1));
     const clearBonus = cfg.score.stageClear;
     const perfectBonus = perfect ? cfg.score.perfect : 0;
     // 温存: 買った分は数えない
@@ -866,7 +993,6 @@ export class Game {
     const worldEnd = (this.run.stageIndex + 1) % cfg.worldSize === 0;
     let investChain = 0, investHearts = 0, investAdds = 0;
     if (worldEnd && this.classic) {
-      // CLASSIC: 残した Add → 次の World の各 Stage の Add +N
       investAdds = Math.min(cfg.classic.investAddsCap, Math.floor(this.run.savedAdds / cfg.classic.investAddsPer));
       this.run.investAdds = investAdds;
     } else if (worldEnd) {
@@ -874,42 +1000,49 @@ export class Game {
       investHearts = Math.floor(this.run.savedAdds / cfg.invest.addsPerHeart);
       this.run.investChain = investChain;
     }
-    // Heart は上限まで。Perfect の回復を先に、投資の分はその残りに入れる(表示する数は実際に増えた分)。CLASSIC に Heart は無い
     const room = this.classic ? 0 : cfg.lives.max - this.run.lives;
     const perfectGain = Math.min(room, perfect ? cfg.lives.perfectRecover : 0);
     investHearts = Math.min(room - perfectGain, investHearts);
     const lifeGain = perfectGain + investHearts;
     this.run.lives += lifeGain;
-    const bonusTotal = clearBonus + perfectBonus + savedBonus + hintBonus + questBonus;
+    const bonusTotal = addClearBonus + clearBonus + perfectBonus + savedBonus + hintBonus + questBonus;
     this.run.score += bonusTotal;
     st.stageScore += bonusTotal;
-    st.scope = null; st.flashUntil = null;     // FEVER と Chain は次の Stage へ持ち越す
+    // FEVER は演出・結果画面の待機中に減らないよう残り時間を凍結して持ち越す
+    if (st.fever) {
+      st.fever = {
+        ...st.fever,
+        remainMs: Math.max(0, st.fever.until - now),
+        elapsedMs: Math.max(0, now - (st.fever.startedAt ?? now)),
+      };
+    }
+    st.scope = null; st.flashUntil = null;
     st.status = 'clear';
-    const rank = this.rankFor(st.stageScore);
+    const rank = this.rankFor(st.stageScore, st.cellsAdded ?? 0);
 
     this.pushReview(def.stage, true);
-    this.progress.stars[def.stage] = Math.max(this.progress.stars[def.stage] ?? 0, stars);
-    const prevRank = this.progress.ranks[def.stage];
-    if (!prevRank || rankIndex(rank) > rankIndex(prevRank)) this.progress.ranks[def.stage] = rank;
+    if (!st.skillUsed) {
+      this.progress.stars[def.stage] = Math.max(this.progress.stars[def.stage] ?? 0, stars);
+      const prevRank = this.progress.ranks[def.stage];
+      if (!prevRank || rankIndex(rank) > rankIndex(prevRank)) this.progress.ranks[def.stage] = rank;
+    }
     this.progress.maxStage = Math.max(this.progress.maxStage, this.run.stageIndex + 1);
     this.progress.bestScore = Math.max(this.progress.bestScore, this.run.score);
-    // Stage ごとの最高得点(腕前の指標。Coin やショップでは変わらない)
     const prevBest = this.progress.stageBest?.[def.stage] ?? 0;
-    const stageBestUpdated = !st.coinUsed && st.stageScore > prevBest;   // Coin(ショップ・必殺技)を使った Stage は腕前の記録に数えない
+    const stageBestUpdated = !st.coinUsed && st.stageScore > prevBest;
     if (!this.progress.stageBest) this.progress.stageBest = {};
     if (stageBestUpdated) this.progress.stageBest[def.stage] = st.stageScore;
-    // Coin: Stage の得点がそのまま貯まる(HARD / ROGUE は × coinMult)
     const coinMult = this.hard ? cfg.hard.coinMult : this.rogue ? (cfg.rogue?.coinMult ?? 1) : 1;
     const coinsGained = Math.floor(st.stageScore * coinMult);
     this.coins += coinsGained;
     this.save();
     return [{
-      type: 'stageClear', stage: def.stage, stars, rank, perfect, clearBonus, perfectBonus, savedBonus, hintBonus, lifeGain,
+      type: 'stageClear', stage: def.stage, stars, rank, perfect, addClearMult, addClearBonus, clearBonus, perfectBonus, savedBonus, hintBonus, lifeGain,
       stageBest: stageBestUpdated ? st.stageScore : prevBest, stageBestUpdated, prevBest, coinsGained, coinMult, coins: this.coins, coinUsed: !!st.coinUsed,
-      stageScore: st.stageScore, playScore: st.stageScore - bonusTotal, score: this.run.score,
+      stageScore: st.stageScore, playScore, score: this.run.score,
       addsUsed: st.addsUsed, addsLeft: st.addsLeft, hintsLeft: st.hintsLeft, addsSaved, hintsSaved,
       isLast: this.run.stageIndex + 1 >= this.stages.length,
-      worldEnd,   // World の終わりなら Result の画面
+      worldEnd,
       chain: st.chain, mult: this.multiplier, fever: !!st.fever,
       maxMult: this.multiplierFor(st.maxChain ?? 0), runMaxMult: this.multiplierFor(this.run.maxChain ?? 0),
       quest: st.quest, questBonus, savedAdds: this.run.savedAdds, investChain, investHearts, investAdds, classic: this.classic,
@@ -921,7 +1054,7 @@ export class Game {
   pushReview(stage, cleared) {
     const st = this.stage;
     if (!this.run.reviews) this.run.reviews = [];
-    this.run.reviews.push({ stage, cleared, history: st.history, stageScore: st.stageScore, maxChain: st.maxChain ?? 0 });
+    this.run.reviews.push({ stage, cleared, history: st.history, stageScore: st.stageScore, maxChain: st.maxChain ?? 0, gambits: [...(this.run.gambits ?? [])], hard: this.hard });
     if (this.run.reviews.length > 6) this.run.reviews.shift();
   }
 
@@ -960,9 +1093,9 @@ export class Game {
     return [{ type: 'stageFailed', reason, lives: this.run.lives, lost, kept, stage: def.stage, maxMult: this.multiplierFor(st.maxChain ?? 0), classic: this.classic }];
   }
 
-  retryStage() {
+  retryStage(now = Date.now()) {
     if (!this.run || this.stage.status !== 'failed') return [];
-    return this.startStage();
+    return this.startStage(null, now, { isRetry: true });
   }
 
   // Run 終了後: 今の World のはじめから新しい Run

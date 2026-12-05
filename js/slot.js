@@ -141,9 +141,14 @@ export class Slot {
 
   get lines() { return this.cfg.linesFor ? this.cfg.linesFor(this.bet) : (LINES_FOR_BET[this.bet] ?? 1); }
   get allStopped() { return this.positions.every((p) => p !== null); }
+  /** BONUS 中または BONUS 持ち越し中は賭け枚数を固定(低額で引いて高額へ変える抜け道を防ぐ)。 */
+  get betLocked() {
+    const carrying = !!(this.flag && (this.flag.role === 'big' || this.flag.role === 'reg') && this.lastResult?.missed);
+    return !!(this.spinning || this.bonus || carrying);
+  }
 
-  /** 賭け枚数(1 以上の整数なら何枚でも)。 */
-  setBet(b) { b = Math.floor(Number(b)); if (!this.spinning && Number.isFinite(b) && b >= 1) this.bet = b; }
+  /** 賭け枚数(1 以上の整数なら何枚でも。BONUS 中・持ち越し中は変更不可)。 */
+  setBet(b) { b = Math.floor(Number(b)); if (!this.betLocked && Number.isFinite(b) && b >= 1) this.bet = b; }
 
   /** いま止まっているリールから、まだ揃う見込みのある大きな役(リーチ)。['big' | 'reg' | 'same'] */
   reach() {
@@ -209,9 +214,15 @@ export class Slot {
     const trial = (pos) => { const ps = this.positions.slice(); ps[k] = pos; return ps; };
 
     let pick = null;
+    const isBonusFlag = !!(this.flag && (this.flag.role === 'big' || this.flag.role === 'reg'));
+    const avoidsAccidentalBonus = (pos) => {
+      if (isBonusFlag || others !== 0) return true;
+      const ev = evaluate(trial(pos), lines, payout, this.strips);
+      return !ev.wins.some((w) => w.role === 'big' || w.role === 'reg');
+    };
     if (this.flag) {
       // 役あり: 最後のリールなら成立する位置のうち手前。手前のリールなら、残りのリールで揃う見込みが最も高い位置
-      const ok = candidates.filter((c) => flagPossible(trial(c.pos), lines, this.flag, payout, this.strips));
+      const ok = candidates.filter((c) => flagPossible(trial(c.pos), lines, this.flag, payout, this.strips) && avoidsAccidentalBonus(c.pos));
       if (ok.length && others !== 1) pick = ok[0];        // 最初のリール(残り 2 本)は計算が重いので手前でよい
       else if (ok.length) {
         let best = -1;
@@ -222,8 +233,9 @@ export class Slot {
       }
     }
     if (!pick && others === 0) {
-      // 最後のリール: 役以外が揃わない位置(役の取りこぼし・役なしのとき)。無ければ仕方なく手前
-      pick = candidates.find((c) => evaluate(trial(c.pos), lines, payout, this.strips).total === 0);
+      // 最後のリール: 役以外が揃わない位置(役の取りこぼし・役なしのとき)。無ければ偶然 BONUS にならない位置、それも無ければ手前
+      pick = candidates.find((c) => evaluate(trial(c.pos), lines, payout, this.strips).total === 0)
+        ?? candidates.find((c) => avoidsAccidentalBonus(c.pos));
     }
     if (!pick) pick = candidates[0];
     this.positions[k] = pick.pos;
@@ -268,12 +280,19 @@ export class Slot {
     return this.lastResult;
   }
 
-  toJSON() { return { stats: this.stats, bonus: this.bonus, bet: this.bet }; }
+  toJSON() {
+    const carriedFlag = this.flag && (this.flag.role === 'big' || this.flag.role === 'reg') && this.lastResult?.missed ? this.flag : null;
+    return { stats: this.stats, bonus: this.bonus, bet: this.bet, carriedFlag };
+  }
   restore(data) {
     if (!data) return;
     if (data.stats) this.stats = { ...this.stats, ...data.stats };
     if (data.bonus) this.bonus = data.bonus;
     if (Number.isFinite(data.bet) && data.bet >= 1) this.bet = Math.floor(data.bet);
+    if (data.carriedFlag && (data.carriedFlag.role === 'big' || data.carriedFlag.role === 'reg')) {
+      this.flag = data.carriedFlag;
+      this.lastResult = { missed: true };
+    }
   }
 }
 

@@ -1,6 +1,6 @@
 // Service Worker: 一度開いたら電波が無くても遊べるようにファイルを手元に置く。
 // 更新のたびに VERSION を上げると古いキャッシュが捨てられる。
-const VERSION = 'ten-v35';
+const VERSION = 'ten-v36';
 const FILES = [
   './', './index.html', './manifest.json',
   './css/style.css',
@@ -20,17 +20,18 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// ネットワーク優先、失敗したらキャッシュ(更新を取り込みつつオフラインでも動く)
+// 同一オリジンの GET のみネットワーク優先・失敗時キャッシュ(外部 CDN や Fonts は横取りしない)
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const sameOrigin = new URL(e.request.url).origin === self.location.origin;
+  if (!sameOrigin) return;
   e.respondWith(
     fetch(e.request).then((res) => {
-      if (sameOrigin && res.ok) {
+      if (res.ok) {
         const copy = res.clone();
         caches.open(VERSION).then((c) => c.put(e.request, copy)).catch(() => {});
       }
       return res;
-    }).catch(() => caches.match(e.request))
+    }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((m) => m || (e.request.mode === 'navigate' ? caches.match('./index.html') : undefined)))
   );
 });

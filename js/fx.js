@@ -1,14 +1,10 @@
 // 演出(全画面 Canvas に粒子・光の線・浮き文字を描く)。
-// ゲームの判断には一切関わらない。main.js がイベントを見て呼ぶだけ。
-//
-// 仕組み: particles 配列に「位置・速度・寿命・色」を持つ小さな物体を入れ、
-// requestAnimationFrame で毎フレーム動かして描く。寿命が尽きたら配列から外す。
+// 描画対象があるときだけ rAF を回すオンデマンド方式で省電力化する。
 
 export const PALETTE = {
   blue: '#5b8ff9', green: '#3ecf8e', amber: '#f5a623', rose: '#f06292', red: '#ef4444', purple: '#a78bfa', white: '#dde1ec',
 };
 
-// 熱(0〜1)→ 色。青 → 橙 → 薔薇 → 赤。チェーンが上がるほど熱くなる。
 export function heatColor(heat) {
   const stops = [
     [0.0, [91, 143, 249]],
@@ -39,11 +35,14 @@ export class FX {
     this.sweeps = [];
     this.rings = [];
     this.flies = [];
-    this.frozenUntil = 0;     // ヒットストップ: この時刻まで粒子を止める
+    this.frozenUntil = 0;
+    this.calm = false;
+    this.light = false;
+    this._running = false;
+    this._shakeIds = new WeakMap();
     this.last = performance.now();
     this.resize();
     addEventListener('resize', () => this.resize());
-    requestAnimationFrame((t) => this.loop(t));
   }
 
   resize() {
@@ -51,6 +50,21 @@ export class FX {
     this.canvas.width = Math.floor(innerWidth * dpr);
     this.canvas.height = Math.floor(innerHeight * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  setCalm(on) { this.calm = !!on; }
+  setLight(on) { this.light = !!on; }
+
+  _wake() {
+    if (this._running) return;
+    this._running = true;
+    this.last = performance.now();
+    requestAnimationFrame((t) => this.loop(t));
+  }
+
+  _hasWork() {
+    return this.particles.length > 0 || this.floats.length > 0 || this.lines.length > 0
+      || this.sweeps.length > 0 || this.rings.length > 0 || this.flies.length > 0 || this.flashColor !== undefined;
   }
 
   // ---------- 発生 ----------
@@ -67,9 +81,9 @@ export class FX {
         spin: (Math.random() - 0.5) * 12, rot: Math.random() * Math.PI,
       });
     }
+    if (count > 0) this._wake();
   }
 
-  // 画面の下から立ちのぼる火の粉(FEVER 中の環境演出)
   embers(count = 4, colors = [PALETTE.rose, PALETTE.amber, PALETTE.purple]) {
     const room = this.cfg.maxParticles - this.particles.length;
     count = Math.max(0, Math.min(count, room));
@@ -82,16 +96,16 @@ export class FX {
         shape: 'dot', spin: 0, rot: 0,
       });
     }
+    if (count > 0) this._wake();
   }
 
   sparks(x, y, color, count = 10) {
     this.burst(x, y, { color, count, power: 0.6, size: 2 });
   }
 
-  // 線に沿って火花を散らす(光の線の尾)
   trail(x1, y1, x2, y2, color = PALETTE.blue, count = 14) {
     const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
-    const nx = -dy / len, ny = dx / len;                     // 線に直交する向き
+    const nx = -dy / len, ny = dx / len;
     const room = this.cfg.maxParticles - this.particles.length;
     count = Math.max(0, Math.min(count, room));
     for (let k = 0; k < count; k++) {
@@ -103,28 +117,29 @@ export class FX {
         color, gravity: 200, drag: 0.92, shape: 'dot', spin: 0, rot: 0,
       });
     }
+    if (count > 0) this._wake();
   }
 
-  // 2 点を結ぶ光の線(一瞬で消える)
   flashLine(x1, y1, x2, y2, color = PALETTE.blue, width = 3) {
     this.lines.push({ x1, y1, x2, y2, color, width, life: 0.35, age: 0 });
+    this._wake();
   }
 
-  // 浮き上がる文字(得点など)
   floatText(x, y, text, { color = PALETTE.white, size = 18, dy = -70, life = 0.9 } = {}) {
     this.floats.push({ x, y, text, color, size, vy: dy, life, age: 0 });
+    this._wake();
   }
 
-  // 行が消えるときの横一閃
   rowSweep(y, height, color = PALETTE.amber) {
     this.sweeps.push({ y, height, color, life: 0.45, age: 0 });
+    this._wake();
   }
 
   ring(x, y, color = PALETTE.blue, radius = 60) {
     this.rings.push({ x, y, color, radius, life: 0.5, age: 0 });
+    this._wake();
   }
 
-  // ステージクリアの花火(複数回に分けて打ち上げる)
   fireworks(count = 6) {
     const colors = [PALETTE.blue, PALETTE.green, PALETTE.amber, PALETTE.rose, PALETTE.purple];
     for (let k = 0; k < count; k++) {
@@ -132,32 +147,31 @@ export class FX {
         const x = innerWidth * (0.15 + Math.random() * 0.7);
         const y = innerHeight * (0.2 + Math.random() * 0.4);
         const color = colors[k % colors.length];
-        this.burst(x, y, { color, count: 70, power: 1.4, size: 3 });
-        this.ring(x, y, color, 90);
-      }, k * 220);
+        this.burst(x, y, { color, count: 60, power: 1.35, size: 3 });
+        this.ring(x, y, color, 88);
+      }, k * 210);
     }
   }
 
-  // ヒットストップ: ms の間だけ粒子と浮き文字の動きを止める(描画は続ける)。
-  // 大きな出来事の直前に一瞬止めると、止まった分だけ「重さ」が出る。
   freeze(ms) {
     if (this.calm) return;
     this.frozenUntil = Math.max(this.frozenUntil, performance.now() + ms);
   }
 
-  // CLASSIC モード: 揺れ・ヒットストップ・画面の点滅を止める(粒子は呼ぶ側が量を減らす)
-  setCalm(on) { this.calm = !!on; }
-
-  // 文字が (x, y) から (tx, ty) へ飛んでいく(得点がスコア表示へ吸い込まれる演出)。
   flyText(x, y, tx, ty, text, { color = PALETTE.white, size = 16, dur = 0.45, delay = 0 } = {}) {
     this.flies.push({ x, y, tx, ty, text, color, size, dur, age: -delay });
+    this._wake();
   }
 
-  // 画面(要素)を揺らす。intensity は px。
+  // 多重起動されても古い shake が新しい shake を途中でクリアしないよう ID 管理する
   shake(el, intensity = 3, duration = 220) {
     if (!el || this.calm) return;
+    if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const id = (this._shakeIds.get(el) ?? 0) + 1;
+    this._shakeIds.set(el, id);
     const start = performance.now();
     const tick = (t) => {
+      if (this._shakeIds.get(el) !== id) return;
       const u = (t - start) / duration;
       if (u >= 1) { el.style.transform = ''; return; }
       const k = intensity * (1 - u);
@@ -167,23 +181,28 @@ export class FX {
     requestAnimationFrame(tick);
   }
 
-  // 画面全体を一瞬明るくする(大きな出来事用)
   flash(color = 'rgba(255,255,255,0.18)') {
     if (this.calm) return;
+    if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     this.flashColor = color; this.flashAge = 0;
+    this._wake();
   }
 
   // ---------- 毎フレーム ----------
   loop(t) {
-    const dt = Math.min(0.05, (t - this.last) / 1000);
+    const dt = Math.min(0.05, Math.max(0.001, (t - this.last) / 1000));
     this.last = t;
     this.update(dt);
     this.draw();
-    requestAnimationFrame((tt) => this.loop(tt));
+    if (this._hasWork() || performance.now() < this.frozenUntil) {
+      requestAnimationFrame((tt) => this.loop(tt));
+    } else {
+      this._running = false;
+    }
   }
 
   update(dt) {
-    if (performance.now() < this.frozenUntil) return;   // ヒットストップ中は何も動かさない
+    if (performance.now() < this.frozenUntil) return;
     for (const f of this.flies) f.age += dt;
     this.flies = this.flies.filter((f) => f.age < f.dur);
     for (const p of this.particles) {
@@ -195,7 +214,8 @@ export class FX {
       p.rot += p.spin * dt;
     }
     this.particles = this.particles.filter((p) => p.age < p.life);
-    for (const f of this.floats) { f.age += dt; f.y += f.vy * dt; f.vy *= 0.97; }
+    const floatDrag = Math.pow(0.97, dt * 60);
+    for (const f of this.floats) { f.age += dt; f.y += f.vy * dt; f.vy *= floatDrag; }
     this.floats = this.floats.filter((f) => f.age < f.life);
     for (const l of this.lines) l.age += dt;
     this.lines = this.lines.filter((l) => l.age < l.life);
@@ -204,6 +224,12 @@ export class FX {
     for (const r of this.rings) r.age += dt;
     this.rings = this.rings.filter((r) => r.age < r.life);
     if (this.flashColor !== undefined) { this.flashAge += dt; if (this.flashAge > 0.18) this.flashColor = undefined; }
+  }
+
+  _colorForTheme(c) {
+    if (!this.light) return c;
+    if (c === PALETTE.white) return '#1f232c';
+    return c;
   }
 
   draw() {
@@ -217,33 +243,38 @@ export class FX {
       ctx.globalAlpha = 1;
     }
 
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = this.light ? 'source-over' : 'lighter';
     for (const s of this.sweeps) {
       const u = s.age / s.life;
-      ctx.globalAlpha = (1 - u) * 0.55;
+      ctx.globalAlpha = (1 - u) * (this.light ? 0.35 : 0.55);
       const g = ctx.createLinearGradient(0, 0, innerWidth, 0);
-      g.addColorStop(0, 'transparent'); g.addColorStop(Math.min(1, u * 1.2), s.color); g.addColorStop(1, 'transparent');
+      g.addColorStop(0, 'transparent'); g.addColorStop(Math.min(1, u * 1.2), this._colorForTheme(s.color)); g.addColorStop(1, 'transparent');
       ctx.fillStyle = g;
       ctx.fillRect(0, s.y, innerWidth, s.height);
     }
+    // shadowBlur の代わりに 2 重ストロークで軽量に発光表現
     for (const l of this.lines) {
       const u = l.age / l.life;
-      ctx.globalAlpha = 1 - u;
-      ctx.strokeStyle = l.color; ctx.lineWidth = l.width * (1 - u * 0.5); ctx.lineCap = 'round';
-      ctx.shadowColor = l.color; ctx.shadowBlur = 12;
+      const col = this._colorForTheme(l.color);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = (1 - u) * 0.28;
+      ctx.lineWidth = l.width * 2.4 * (1 - u * 0.4);
       ctx.beginPath(); ctx.moveTo(l.x1, l.y1); ctx.lineTo(l.x2, l.y2); ctx.stroke();
-      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1 - u;
+      ctx.lineWidth = l.width * (1 - u * 0.5);
+      ctx.beginPath(); ctx.moveTo(l.x1, l.y1); ctx.lineTo(l.x2, l.y2); ctx.stroke();
     }
     for (const r of this.rings) {
       const u = r.age / r.life;
       ctx.globalAlpha = (1 - u) * 0.8;
-      ctx.strokeStyle = r.color; ctx.lineWidth = 3 * (1 - u) + 0.5;
+      ctx.strokeStyle = this._colorForTheme(r.color); ctx.lineWidth = 3 * (1 - u) + 0.5;
       ctx.beginPath(); ctx.arc(r.x, r.y, r.radius * (0.2 + u * 0.8), 0, Math.PI * 2); ctx.stroke();
     }
     for (const p of this.particles) {
       const u = p.age / p.life;
       ctx.globalAlpha = 1 - u * u;
-      ctx.fillStyle = p.color;
+      ctx.fillStyle = this._colorForTheme(p.color);
       if (p.shape === 'rect') {
         ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
         ctx.fillRect(-p.size, -p.size * 0.5, p.size * 2, p.size);
@@ -253,23 +284,25 @@ export class FX {
       }
     }
     ctx.globalCompositeOperation = 'source-over';
+    const shadow = this.light ? 'rgba(255,255,255,0.85)' : 'rgba(12,13,17,0.9)';
     for (const f of this.flies) {
       if (f.age < 0) continue;
-      const u = f.age / f.dur, e = u * u * (3 - 2 * u);           // なめらかに加速・減速
+      const u = f.age / f.dur, e = u * u * (3 - 2 * u);
       const x = f.x + (f.tx - f.x) * e, y = f.y + (f.ty - f.y) * e - Math.sin(u * Math.PI) * 30;
       ctx.globalAlpha = 1 - u * 0.3;
       ctx.font = `500 ${f.size * (1 - u * 0.4)}px "DM Mono", monospace`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = f.color; ctx.fillText(f.text, x, y);
+      ctx.fillStyle = shadow; ctx.fillText(f.text, x + 1, y + 1);
+      ctx.fillStyle = this._colorForTheme(f.color); ctx.fillText(f.text, x, y);
     }
     for (const f of this.floats) {
       const u = f.age / f.life;
       ctx.globalAlpha = u < 0.7 ? 1 : 1 - (u - 0.7) / 0.3;
       ctx.font = `500 ${f.size}px "DM Mono", monospace`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(12,13,17,0.9)';
+      ctx.fillStyle = shadow;
       ctx.fillText(f.text, f.x + 1, f.y + 2);
-      ctx.fillStyle = f.color;
+      ctx.fillStyle = this._colorForTheme(f.color);
       ctx.fillText(f.text, f.x, f.y);
     }
     ctx.globalAlpha = 1;
