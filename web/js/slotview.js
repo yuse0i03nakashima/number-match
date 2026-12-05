@@ -1,7 +1,4 @@
 // スロットの画面(DOM と回転のアニメ)。判断は slot.js、Coin の出し入れは game.js。
-//
-// リールは「中段のコマ番号」を小数で持ち、毎フレーム進める。止めるときは slot.stop() が決めた位置まで
-// 回してから止める(引き込みのぶんだけ滑って見える)。
 
 import { PALETTE } from './fx.js';
 import { LINES } from './slot.js';
@@ -21,7 +18,8 @@ export class SlotView {
     this.vibrate = vibrate ?? (() => {});
     this.$ = (id) => root.querySelector('#' + id);
     this.active = false;
-    this.busy = false;                               // 払い戻しの演出中
+    this.busy = false;
+    this._running = false;
     this.reels = [0, 1, 2].map((k) => ({
       el: root.querySelector(`[data-reel="${k}"]`),
       strip: root.querySelector(`#strip-${k}`),
@@ -33,28 +31,54 @@ export class SlotView {
       for (let i = 0; i < 5; i++) { const c = document.createElement('div'); c.className = 'sym'; r.strip.appendChild(c); r.cells.push(c); }
       r.el.addEventListener('pointerdown', () => this.stop(this.reels.indexOf(r)));
     }
-    root.querySelectorAll('[data-stop]').forEach((b) => b.addEventListener('pointerdown', () => this.stop(Number(b.dataset.stop))));
+    // ポインタ操作とキーボード操作の両方に対応(二重発火は state !== 'spinning' ガードで防ぐ)
+    root.querySelectorAll('[data-stop]').forEach((b) => {
+      const idx = Number(b.dataset.stop);
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); this.stop(idx); });
+      b.addEventListener('click', () => this.stop(idx));
+    });
     this.$('slot-start').onclick = () => this.start();
     this.$('slot-bet').onclick = () => this.cycleBet();
     this.$('slot-menu').onclick = () => this.onMenu?.();
     this.last = performance.now();
-    requestAnimationFrame((t) => this.loop(t));
     this.renderAll();
   }
 
   get cfg() { return this.slot.cfg; }
   get n() { return this.slot.strips[0].length; }
+  get isAnimating() { return this.busy || this.reels.some((r) => r.state !== 'stopped'); }
 
-  enter() { this.active = true; this.root.hidden = false; this.renderAll(); document.body.classList.add('slot'); document.body.classList.toggle('fever', !!this.slot.bonus); }
-  leave() { this.active = false; this.root.hidden = true; document.body.classList.remove('fever', 'slot'); }
+  _wake() {
+    if (this._running || !this.active) return;
+    this._running = true;
+    this.last = performance.now();
+    requestAnimationFrame((t) => this.loop(t));
+  }
+
+  enter() {
+    this.active = true;
+    this.root.hidden = false;
+    this.renderAll();
+    document.body.classList.add('slot');
+    document.body.classList.toggle('fever', !!this.slot.bonus);
+    if (this.reels.some((r) => r.state !== 'stopped' || r.bounce > 0)) this._wake();
+  }
+  leave() {
+    this.active = false;
+    this._running = false;
+    this.root.hidden = true;
+    document.body.classList.remove('fever', 'slot');
+  }
 
   // ---------- 表示 ----------
   renderAll() {
     this.$('slot-coins').textContent = this.game.coins.toLocaleString('en-US');
-    this.$('slot-bet').innerHTML = `<span class="ctl-label">BET ${this.slot.bet.toLocaleString('en-US')}</span><span class="ctl-sub">${this.slot.lines} line${this.slot.lines > 1 ? 's' : ''} · タップで変更</span>`;
+    const betBtn = this.$('slot-bet');
+    betBtn.disabled = this.slot.betLocked || this.busy;
+    betBtn.innerHTML = `<span class="ctl-label">BET ${this.slot.bet.toLocaleString('en-US')}</span><span class="ctl-sub">${this.slot.betLocked ? 'BONUS中は固定' : `${this.slot.lines} ライン · 変更`}</span>`;
     const canStart = !this.slot.spinning && !this.busy && this.game.coins >= this.slot.bet;
     this.$('slot-start').disabled = !canStart;
-    this.$('slot-start').querySelector('.ctl-sub').textContent = this.game.coins < this.slot.bet ? 'Coin が足りない' : this.slot.bonus ? 'BONUS 中' : '';
+    this.$('slot-start').querySelector('.ctl-sub').textContent = this.game.coins < this.slot.bet ? 'コイン不足' : this.slot.bonus ? 'BONUS 中' : '';
     this.root.querySelectorAll('[data-stop]').forEach((b, k) => { b.disabled = !(this.slot.spinning && this.reels[k].state === 'spinning'); });
     const bonus = this.$('slot-bonus');
     bonus.hidden = !this.slot.bonus;
@@ -73,14 +97,13 @@ export class SlotView {
     for (let k = 0; k < 3; k++) {
       const r = this.reels[k], strip = this.slot.strips[k];
       const base = Math.floor(r.pos), frac = r.pos - base;
-      // 5 コマ(中段の 2 つ上〜2 つ下)を描き、端数ぶんだけずらす
       for (let i = 0; i < 5; i++) {
         const idx = ((base + i - 2) % n + n) % n;
         const sym = strip[idx];
         const c = r.cells[i];
         if (c.dataset.sym !== sym) { c.dataset.sym = sym; c.textContent = SYMBOL_TEXT[sym] ?? sym; c.classList.toggle('t', sym === 'T'); c.classList.toggle('s', sym === 'S'); }
       }
-      const cellH = r.el.clientHeight / 3 || 64;        // リールの枠はちょうど 3 コマ分の高さ
+      const cellH = r.el.clientHeight / 3 || 64;
       const bounce = r.bounce > 0 ? Math.sin(r.bounce * Math.PI) * 6 : 0;
       r.strip.style.transform = `translateY(${(-cellH) + frac * -cellH + bounce}px)`;
       r.el.classList.toggle('spinning', r.state !== 'stopped');
@@ -89,7 +112,7 @@ export class SlotView {
 
   // ---------- 操作 ----------
   cycleBet() {
-    if (this.slot.spinning || this.busy) return;
+    if (this.slot.betLocked || this.busy) return;
     this.sound.select();
     if (this.onBet) { this.onBet(); return; }
     const bets = this.cfg.bets;
@@ -97,7 +120,6 @@ export class SlotView {
     this.renderAll();
   }
 
-  // 停止ごとの手応えと、2 本止まったときのリーチ
   reelCenter(k) { const r = this.reels[k].el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }; }
   onReelStopped(k) {
     const c = this.reelCenter(k);
@@ -105,7 +127,6 @@ export class SlotView {
     this.fx.burst(c.x, c.y + c.h / 2, { color: PALETTE.blue, count: 10, power: 0.6, size: 2, spread: Math.PI, angle: -Math.PI / 2 });
     const reach = this.slot.reach();
     if (reach.length && this.reels.filter((r) => r.state !== 'stopped').length === 1) {
-      // リーチ: 残りのリールを光らせ、文字と音で煽る
       const last = this.reels.find((r) => r.state !== 'stopped');
       last.el.classList.add('reach');
       const big = reach.includes('big') || reach.includes('reg');
@@ -133,6 +154,7 @@ export class SlotView {
     this.sound.slotStart();
     this.vibrate(15);
     this.renderAll();
+    this._wake();
   }
 
   stop(k) {
@@ -143,22 +165,28 @@ export class SlotView {
     if (!res) return;
     reel.state = 'stopping';
     reel.target = res.pos;
-    reel.pendingResult = res.result;             // 3 本目なら、止まり切ったあとに払い戻し
+    reel.pendingResult = res.result;
     this.sound.slotStop();
     this.vibrate(10);
     this.renderAll();
+    this._wake();
   }
 
   // ---------- 毎フレーム ----------
   loop(t) {
-    const dt = Math.min(0.05, (t - this.last) / 1000);
+    if (!this.active) { this._running = false; return; }
+    const dt = Math.min(0.05, Math.max(0.001, (t - this.last) / 1000));
     this.last = t;
-    if (this.active) this.update(dt);
-    requestAnimationFrame((tt) => this.loop(tt));
+    this.update(dt);
+    if (this.reels.some((r) => r.state !== 'stopped' || r.bounce > 0)) {
+      requestAnimationFrame((tt) => this.loop(tt));
+    } else {
+      this._running = false;
+    }
   }
 
   update(dt) {
-    const speed = 1000 / this.cfg.spinStepMs;     // コマ / 秒
+    const speed = 1000 / this.cfg.spinStepMs;
     const n = this.n;
     let changed = false;
     for (const reel of this.reels) {
@@ -189,7 +217,6 @@ export class SlotView {
       const w = res.wins.reduce((m, x) => (x.pay > (m?.pay ?? 0) ? x : m), null);
       const level = w.role === 'big' || w.role === 'reg' ? 2 : w.role === 'same' || w.role === 'ten' ? 1 : 0;
       const color = level === 2 ? PALETTE.rose : level === 1 ? PALETTE.amber : PALETTE.green;
-      // ヒットストップ → 揃ったラインを光の線でなぞり、各コマで爆ぜ、画面がふくらむ
       this.fx.freeze(60 + level * 40);
       await sleep(70 + level * 40);
       this.markHits(w.line);
@@ -213,7 +240,6 @@ export class SlotView {
       if (level === 2) winEl.classList.add('big');
       this.$('cabinet').classList.add('win');
       this.vibrate(level === 2 ? [60, 40, 60, 40, 150] : [30, 30, 40]);
-      // Coin を数えながら足す
       const total = res.win;
       const steps = Math.min(20, total);
       for (let i = 1; i <= steps; i++) {
@@ -225,10 +251,11 @@ export class SlotView {
         await sleep(level === 2 ? 70 : 40);
       }
     } else if (res.missed) {
-      this.$('slot-win').textContent = 'こぼし';
+      this.$('slot-win').textContent = '0';
+      const rc = this.root.querySelector('#reels').getBoundingClientRect();
+      this.fx.floatText(rc.left + rc.width / 2, rc.top + rc.height / 2, 'MISS', { color: PALETTE.white, size: 22, dy: -24, life: 0.9 });
     }
     if (res.bonusStart) {
-      // BONUS 開始: 一瞬止めて、白く光り、花火と大きな文字。BONUS 中は FEVER と同じ見た目
       this.fx.freeze(160);
       await sleep(180);
       this.fx.flash('rgba(255,255,255,0.5)');
@@ -236,13 +263,13 @@ export class SlotView {
       this.vibrate([80, 60, 80, 60, 200]);
       this.fx.fireworks(res.bonusStart === 'big' ? 12 : 6);
       this.fx.floatText(innerWidth / 2, innerHeight * 0.35, res.bonusStart === 'big' ? 'BIG BONUS' : 'REG BONUS', { color: PALETTE.rose, size: res.bonusStart === 'big' ? 48 : 40, dy: -40, life: 2.2 });
-      this.fx.floatText(innerWidth / 2, innerHeight * 0.35 + 50, `${this.cfg.bonus[res.bonusStart].games} 回転の高確率`, { color: PALETTE.white, size: 16, dy: -30, life: 2.0 });
+      this.fx.floatText(innerWidth / 2, innerHeight * 0.35 + 50, `${this.cfg.bonus[res.bonusStart].games}回 当たり確率アップ！`, { color: PALETTE.white, size: 16, dy: -30, life: 2.0 });
       document.body.classList.add('fever');
       this.fx.shake(this.root, 8, 500);
       await sleep(1100);
       this.fx.fireworks(4);
     }
-    if (res.bonusEnd) {
+    if (res.bonusEnd && !res.bonusStart) {
       document.body.classList.remove('fever');
       this.fx.floatText(innerWidth / 2, innerHeight * 0.35, 'BONUS 終了', { color: PALETTE.white, size: 20, dy: -30, life: 1.4 });
     }

@@ -76,7 +76,7 @@ test('倍率: Chain 1 回ごとに +1.0、9 回で上限 ×10 → FEVER', () => 
   assert.equal(g.tick(5000 + C.fever.durationMs + 1).length, 0); // 1 回消したので extendMs だけ延びている
   const end = g.tick(5000 + C.fever.durationMs + C.fever.extendMs + 1);
   assert.equal(end[0].type, 'feverEnd');
-  assert.equal(g.stage.chain, Math.floor(10 * C.fever.endChainRatio));
+  assert.equal(g.stage.chain, Math.floor(9 * C.fever.endChainRatio));
 });
 
 test('Chain ゲージ: 猶予のあと時間で減る', () => {

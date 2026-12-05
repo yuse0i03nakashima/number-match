@@ -28,7 +28,8 @@ test('ALL CLEAR: Chain と FEVER を次の Stage へ持ち越す。World の終�
   assert.equal(next[0].type, 'stageStart');
   assert.equal(next[0].carried, true);
   assert.equal(g.stage.chain, 7);                      // 持ち越し
-  assert.equal(g.stage.fever.until, 99999);
+  // クリア時刻(1000)〜次ステージ開始(2000)の待機時間で FEVER 残時間が減らない
+  assert.equal(g.stage.fever.until, 2000 + (99999 - 1000));
   assert.equal(g.stage.lastRemoveAt, 2000);            // ゲージは満タンから
   assert.equal(g.stage.stageScore, 0);                 // Stage の得点は Stage ごと
 });

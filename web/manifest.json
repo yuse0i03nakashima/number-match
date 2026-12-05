@@ -1,7 +1,7 @@
 {
   "name": "THE TEN — Number Match",
   "short_name": "THE TEN",
-  "description": "広告なしの Number Match。同じ数字か、たして 10 になる 2 つを消す。",
+  "description": "広告なしの Number Match。同じ数字か、足して 10 になる 2 つを消すパズル。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -10,8 +10,8 @@
   "theme_color": "#0c0d11",
   "lang": "ja",
   "icons": [
-    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" },
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
   ]
 }

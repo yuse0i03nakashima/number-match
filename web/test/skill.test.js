@@ -39,12 +39,13 @@ test('LINE BREAK: タップした行を丸ごと消し、Line の得点が入る
   g.newRun(0);
   g.coins = CONFIG.skill.normal.line;
   g.stage.chain = 4;                                         // 倍率 ×5
+  g.stage.specials = {};                                     // 特殊タイル無しの基準計算を確認
   const board = g.stage.board.slice();
   assert.equal(g.armSkill('line')[0].type, 'skillArmed');
   const evs = g.tap(9 + 3, 1000);                            // 2 行目
   const ev = evs.find((e) => e.type === 'skillLine');
   assert.equal(ev.row, 1);
-  assert.equal(ev.points, CONFIG.score.rowClear * 5);
+  assert.equal(ev.rowPoints, CONFIG.score.rowClear * 5);
   assert.equal(g.stage.board.length, board.length - 9);      // 行が消えて縮む
   assert.equal(g.coins, 0);
   // Coin が足りないと構えられない

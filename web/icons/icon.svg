@@ -5,7 +5,7 @@
   </g>
   <rect x="96" y="176" width="140" height="160" fill="#13151e" stroke="#5b8ff9" stroke-width="6"/>
   <rect x="276" y="176" width="140" height="160" fill="#13151e" stroke="#f5a623" stroke-width="6"/>
-  <text x="166" y="292" font-family="DM Mono, Consolas, monospace" font-size="120" font-weight="500" fill="#dde1ec" text-anchor="middle">3</text>
-  <text x="346" y="292" font-family="DM Mono, Consolas, monospace" font-size="120" font-weight="500" fill="#dde1ec" text-anchor="middle">7</text>
+  <text x="166" y="256" font-family="DM Mono, Consolas, monospace" font-size="120" font-weight="500" fill="#dde1ec" text-anchor="middle" dominant-baseline="central">3</text>
+  <text x="346" y="256" font-family="DM Mono, Consolas, monospace" font-size="120" font-weight="500" fill="#dde1ec" text-anchor="middle" dominant-baseline="central">7</text>
   <line x1="236" y1="256" x2="276" y2="256" stroke="#f06292" stroke-width="8" stroke-linecap="round"/>
 </svg>

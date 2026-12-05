@@ -3,9 +3,10 @@ export const CONFIG = {
   score: {
     pairBase: 10,          // 1 Pair の基礎点。得点 = 基礎点 × 難しさ倍率 × Chain 倍率 × Speed 倍率(× FEVER)
     rowClear: 100,         // 行が消えたとき: rowClear × (同時に消えた行数)^2 × Chain 倍率
-    digitClear: 150,       // ある数字を Board から全部消し切ったとき(1 つの数字ごと)× Chain 倍率。Add で戻ってきたらまた狙える
-    stageClear: 200,       // Stage Clear(ALL CLEAR)。Board を全部消すと入り、Chain は途切れずに次の Stage へ続く
+    digitClear: 150,       // ある数字を盤面から全部消し切ったとき(1 つの数字ごと)× Chain 倍率
+    stageClear: 200,       // Stage Clear(ALL CLEAR)。盤面を全部消すと入り、Chain は途切れずに次の Stage へ続く
     perfect: 500,          // Add なしで Clear
+    clearAddMult: [3.0, 1.5, 1.0], // クリア時のプレイ得点ボーナス倍率(Add 0 回: ×3.0、1 回: ×1.5、2 回以上: ×1.0)
     addSaved: 150,         // Clear 時、使わずに残した Add 1 回ごと(温存 Bonus)
     hintSaved: 50,         // Clear 時、使わずに残した Hint 1 回ごと
     hintedPairRatio: 0.5,  // HINT(低倍率)で示された Pair を消したときの得点の割合
@@ -56,7 +57,7 @@ export const CONFIG = {
     addKeepRatio: 0.5,     // Dead End になってから Add を押したとき、Chain をこの割合だけ残す
   },
   rank: {
-    perCell: 100,          // 基準点 = マス数 × perCell。Stage 得点がその何倍かで Rank
+    perCell: 850,          // 基準点 = 総マス数(初期 + Add 追加分) × perCell。Stage 得点がその何倍かで Rank
     S: 2.0, A: 1.4, B: 0.9, // これ未満は C
   },
   lives: {
@@ -81,9 +82,9 @@ export const CONFIG = {
     synthVolume: 0.30,               // 生成 BGM の音量
     tonic: 64,                       // 生成 BGM の調(長調の主音の midi 番号)。64 = E。参考曲 Under a Darkening Sky の解析結果(E メジャー)に合わせた
     bpm: 124,                        // 生成 BGM のテンポ(1 曲目 dance)
-    sweetBpm: 150,                   // 2 曲目 sweet のテンポ(参考 2 曲は 128 と 145。ユーザー希望でより速く)
+    sweetBpm: 148,                   // 2 曲目 sweet のテンポ
     songs: ['dance', 'sweet'],       // Stage ごとに順に使う曲。Stage 1 = dance、Stage 2 = sweet、Stage 3 = dance、…
-    sweetMelody: 'cm',               // sweet の旋律(melodies.js の候補名。lab.html で聴き比べる)。cm = R(参考曲の書き起こし。ユーザー判断で採用: 原曲とはかなり違うため)。ours = R を土台にした自作
+    sweetMelody: 'ours',             // sweet の旋律(8 小節構成のオリジナル曲)
   },
   // VS: 2 台のスマホで同じ Board を同時に遊び、得点を競う(通信は vs.js)
   vs: {
@@ -111,7 +112,7 @@ export const CONFIG = {
     addsPerStage: 5,         // Add の回数(通常は Stage ごとに 2〜3)
     pathBonus: 5,            // 横の隣どうし以外(縦・斜め・またぎ・離れた Pair)の小さな加点(倍率の代わり)
     digitClear: 50,          // DIGIT CLEAR の点(通常 150 × 倍率)
-    rankPerCell: 40,         // Rank の基準点 = マス数 × これ(通常 100)
+    rankPerCell: 50,         // Rank の基準点 = 総マス数 × これ(通常 850)
     failKeepRatio: 0.5,      // Dead End で Add も無いとき Stage は失敗。Stage 得点はこの割合だけ残る(Heart は減らない)
     investAddsPer: 3,        // World で残した Add がこの数ごとに、次の World の各 Stage の Add +1
     investAddsCap: 2,        // その上限
@@ -162,10 +163,10 @@ export const CONFIG = {
       { id: 'ivory',    name: 'Ivory Paper', desc: '明るい紙面のようなライトテーマ', price: 12000 },
     ],
     sounds: [
-      { id: 'synth',    name: 'Soft Synth', desc: '標準の柔らかい三角波シンセ', price: 0 },
-      { id: 'bell',     name: 'Crystal Bell', desc: '透き通る鉄琴・ベルの響き', price: 4000 },
-      { id: 'chiptune', name: '8-bit Chip', desc: 'レトロなゲーム機風の矩形波サウンド', price: 6000 },
-      { id: 'marimba',  name: 'Warm Marimba', desc: '木の温もりがある丸い打鍵音', price: 10000 },
+      { id: 'synth',    name: 'Soft Synth', desc: '標準の柔らかいシンセ音', price: 0 },
+      { id: 'bell',     name: 'Crystal Bell', desc: '透き通るベルの響き', price: 4000 },
+      { id: 'chiptune', name: '8-bit Chip', desc: 'レトロゲーム風の電子音', price: 6000 },
+      { id: 'marimba',  name: 'Warm Marimba', desc: '木の温もりがある木琴の音', price: 10000 },
     ],
   },
   // HARD モード(NORMAL で World 6 を制覇すると開放。NORMAL の高難易度周回で、記録は別枠)。
@@ -181,7 +182,7 @@ export const CONFIG = {
       lives: { start: 2, max: 2 },
       hint: { perStage: 2 },
       chain: { decayGraceMs: 4000, decayStepMs: 1500 },
-      rank: { perCell: 200 },
+      rank: { perCell: 1700 },
     },
   },
   // スロット(SLOT タブ。Coin を賭けて Coin を得る別ゲーム)。確率は 1 回転ごと。払い戻し率の目安は約 160%(simulate で測る)
