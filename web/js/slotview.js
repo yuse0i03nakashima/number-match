@@ -75,19 +75,19 @@ export class SlotView {
     this.$('slot-coins').textContent = this.game.coins.toLocaleString('en-US');
     const betBtn = this.$('slot-bet');
     betBtn.disabled = this.slot.betLocked || this.busy;
-    betBtn.innerHTML = `<span class="ctl-label">BET ${this.slot.bet.toLocaleString('en-US')}</span><span class="ctl-sub">${this.slot.betLocked ? 'BONUS中は固定' : `${this.slot.lines} ライン · 変更`}</span>`;
+    betBtn.innerHTML = `<span class="ctl-label">BET ${this.slot.bet.toLocaleString('en-US')}</span><span class="ctl-sub">${this.slot.betLocked ? 'LOCKED' : `${this.slot.lines} ${this.slot.lines > 1 ? 'LINES' : 'LINE'}`}</span>`;
     const canStart = !this.slot.spinning && !this.busy && this.game.coins >= this.slot.bet;
     this.$('slot-start').disabled = !canStart;
-    this.$('slot-start').querySelector('.ctl-sub').textContent = this.game.coins < this.slot.bet ? 'コイン不足' : this.slot.bonus ? 'BONUS 中' : '';
+    this.$('slot-start').querySelector('.ctl-sub').textContent = this.game.coins < this.slot.bet ? 'LOW COIN' : this.slot.bonus ? 'BONUS' : '';
     this.root.querySelectorAll('[data-stop]').forEach((b, k) => { b.disabled = !(this.slot.spinning && this.reels[k].state === 'spinning'); });
     const bonus = this.$('slot-bonus');
     bonus.hidden = !this.slot.bonus;
     if (this.slot.bonus) {
       this.$('slot-bonus-label').textContent = this.slot.bonus.kind === 'big' ? 'BIG BONUS' : 'REG BONUS';
-      this.$('slot-bonus-left').textContent = `あと ${this.slot.bonus.left} 回`;
+      this.$('slot-bonus-left').textContent = `${this.slot.bonus.left} LEFT`;
     }
     const s = this.slot.stats;
-    this.$('slot-stats').textContent = `回転 ${s.spins} · 当たり ${s.hits ?? 0} · BIG ${s.bigs} · REG ${s.regs} · 最高 ${s.bestWin.toLocaleString('en-US')}`;
+    this.$('slot-stats').textContent = `SPINS ${s.spins} · HITS ${s.hits ?? 0} · BIG ${s.bigs} · REG ${s.regs} · BEST ${s.bestWin.toLocaleString('en-US')}`;
     this.drawReels();
   }
 
@@ -263,7 +263,7 @@ export class SlotView {
       this.vibrate([80, 60, 80, 60, 200]);
       this.fx.fireworks(res.bonusStart === 'big' ? 12 : 6);
       this.fx.floatText(innerWidth / 2, innerHeight * 0.35, res.bonusStart === 'big' ? 'BIG BONUS' : 'REG BONUS', { color: PALETTE.rose, size: res.bonusStart === 'big' ? 48 : 40, dy: -40, life: 2.2 });
-      this.fx.floatText(innerWidth / 2, innerHeight * 0.35 + 50, `${this.cfg.bonus[res.bonusStart].games}回 当たり確率アップ！`, { color: PALETTE.white, size: 16, dy: -30, life: 2.0 });
+      this.fx.floatText(innerWidth / 2, innerHeight * 0.35 + 50, `${this.cfg.bonus[res.bonusStart].games} GAMES · HIGH RATE`, { color: PALETTE.white, size: 15, dy: -30, life: 2.0 });
       document.body.classList.add('fever');
       this.fx.shake(this.root, 8, 500);
       await sleep(1100);
@@ -271,7 +271,7 @@ export class SlotView {
     }
     if (res.bonusEnd && !res.bonusStart) {
       document.body.classList.remove('fever');
-      this.fx.floatText(innerWidth / 2, innerHeight * 0.35, 'BONUS 終了', { color: PALETTE.white, size: 20, dy: -30, life: 1.4 });
+      this.fx.floatText(innerWidth / 2, innerHeight * 0.35, 'BONUS END', { color: PALETTE.white, size: 20, dy: -30, life: 1.4 });
     }
     this.game.slotStats = this.slot.toJSON();
     this.game.save();

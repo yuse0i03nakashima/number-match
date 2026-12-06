@@ -40,14 +40,12 @@ export class Renderer {
 
   /**
    * 画面幅から 1 マスの大きさを決める(9 列・gap 0)。
-   * 非整数 DPR(125%/150% 等)でもタイルの累積ズレが起きないようデバイスピクセル境界に揃える。
+   * スクロールバーや FEVER 状態に影響されないようビューポート基準の固定幅から算出する。
    */
   fitCells() {
-    const wrapW = this.boardWrap?.clientWidth || 0;
-    const avail = wrapW > 0 ? wrapW - 2 : Math.min(innerWidth, 520) - 26;
+    const avail = Math.min(innerWidth, 520) - 26;
     let size = Math.max(32, Math.min(56, Math.floor(avail / WIDTH)));
     const dpr = globalThis.devicePixelRatio || 1;
-    // 1.25x なら 4 の倍数、1.5x なら 2 の倍数に丸めてサブピクセルの累積ドリフトを防ぐ
     if (Math.abs(dpr * 4 - Math.round(dpr * 4)) < 0.01 && Math.abs(dpr - Math.round(dpr)) > 0.01) {
       const step = Math.abs(dpr * 2 - Math.round(dpr * 2)) < 0.01 ? 2 : 4;
       const snapped = Math.floor(size / step) * step;
@@ -181,10 +179,10 @@ export class Renderer {
           ? ` · ROGUE${gambitNames ? ' · ' + gambitNames : ''}`
           : '';
     this.$('hud-world-label').textContent = game.cfg.vsMode
-      ? `VS · ${def.cellsCount}マス`
+      ? `VS · ${def.cellsCount}`
       : def.daily
-        ? `DAILY · ${def.cellsCount}マス`
-        : `WORLD ${game.worldOf(run.stageIndex) + 1}${def.extra ? ' · EX' : ''} · ${def.cellsCount}マス${modeTag}`;
+        ? `DAILY · ${def.cellsCount}`
+        : `WORLD ${game.worldOf(run.stageIndex) + 1}${def.extra ? ' · EX' : ''}${modeTag}`;
     this.$('hud-score').textContent = run.score.toLocaleString('en-US');
     this.$('hud-chain').hidden = game.classic;
     this.$('hud-lives').hidden = game.classic || !!game.cfg.vsMode;
@@ -203,13 +201,12 @@ export class Renderer {
     const btn = this.$('btn-hint'), label = this.$('btn-hint-label'), sub = this.$('btn-hint-sub');
     btn.classList.remove('tier-hint', 'tier-flash', 'tier-scope', 'buy');
     btn.classList.add(`tier-${tier}`);
-    const tierLabel = tier === 'hint' ? 'ヒント' : tier.toUpperCase();
-    label.textContent = tierLabel;
-    if (game.inFever) { sub.textContent = `FEVER −${game.cfg.fever.hintTimeCostMs / 1000}秒`; btn.disabled = false; return; }
+    label.textContent = tier.toUpperCase();
+    if (game.inFever) { sub.textContent = `FEVER -${game.cfg.fever.hintTimeCostMs / 1000}s`; btn.disabled = false; return; }
     const shop = game.shopItems().find((e) => e.item === 'hint');
     if (st.hintsLeft <= 0 && shop && shop.can) {
-      label.textContent = 'ヒント購入';
-      sub.textContent = `${shop.price.toLocaleString('en-US')} コイン`;
+      label.textContent = 'BUY HINT';
+      sub.textContent = `${shop.price.toLocaleString('en-US')} COIN`;
       btn.classList.add('buy');
       btn.disabled = false;
       return;
@@ -230,12 +227,12 @@ export class Renderer {
 
   renderFever(game, now) {
     const box = this.$('hud-fever');
+    const lbl = this.$('hud-score-label');
     const on = game.inFever;
-    const changed = box.hidden === on;
     box.hidden = !on;
     document.body.classList.toggle('fever', on);
+    if (lbl) lbl.textContent = on ? `FEVER ×${game.cfg.fever.pointMult}` : 'SCORE';
     if (on) this.$('hud-fever-fill').style.width = `${Math.round(game.feverRatio(now) * 100)}%`;
-    if (changed) this.alignGrid();
   }
 
   renderQuest(quest) {
@@ -276,19 +273,19 @@ export class Renderer {
     btn.classList.remove('buy');
     if (left <= 0 && shop && shop.can) {
       btn.classList.remove('ctl-danger'); btn.classList.add('ctl-primary', 'buy');
-      label.textContent = '追加購入';
-      sub.textContent = `${shop.price.toLocaleString('en-US')} コイン`;
+      label.textContent = 'BUY ADD';
+      sub.textContent = `${shop.price.toLocaleString('en-US')} COIN`;
     } else if (left <= 0 && game && game.cfg.vsMode) {
       btn.classList.remove('ctl-primary'); btn.classList.add('ctl-danger');
-      label.textContent = '終了する';
-      sub.textContent = 'スコア確定';
+      label.textContent = 'FINISH';
+      sub.textContent = 'SUBMIT SCORE';
     } else if (left <= 0) {
       btn.classList.remove('ctl-primary'); btn.classList.add('ctl-danger');
-      label.textContent = 'ギブアップ';
-      sub.textContent = game && game.classic ? 'スコア半分残る' : '♥−1 · 半分残る';
+      label.textContent = 'GIVE UP';
+      sub.textContent = game && game.classic ? 'KEEP 50%' : '♥-1 · KEEP 50%';
     } else {
       btn.classList.add('ctl-primary'); btn.classList.remove('ctl-danger');
-      label.textContent = '＋ 追加';
+      label.textContent = '＋ ADD';
       const dots = [];
       for (let k = 0; k < total; k++) dots.push(`<span class="dot${k < left ? '' : ' off'}"></span>`);
       sub.innerHTML = `<span class="stock">${dots.join('')}</span>`;

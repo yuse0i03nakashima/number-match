@@ -20,35 +20,33 @@
   <canvas id="fx" aria-hidden="true"></canvas>
 
   <main id="app" class="app">
-    <header class="hud">
+    <header class="hud" id="hud">
       <div class="hud-left">
         <div class="label" id="hud-stage-label">STAGE 01</div>
         <div class="sub" id="hud-world-label">WORLD 1</div>
       </div>
       <div class="hud-center">
-        <div class="label">SCORE</div>
+        <div class="label" id="hud-score-label">SCORE</div>
         <div class="score" id="hud-score">0</div>
       </div>
       <div class="hud-right">
-        <div class="lives" id="hud-lives" aria-label="残りライフ"></div>
-        <div class="chain" id="hud-chain" aria-label="チェーン倍率">
+        <div class="lives" id="hud-lives" aria-label="Lives"></div>
+        <div class="chain" id="hud-chain" aria-label="Chain">
           <span class="chain-mult" id="hud-mult">×1.0</span>
           <span class="chain-bars">
             <span class="chain-bar"><span class="chain-fill" id="hud-chain-fill"></span></span>
-            <span class="gauge-bar" title="チェーンゲージ"><span class="gauge-fill" id="hud-gauge-fill"></span></span>
+            <span class="gauge-bar" title="Chain gauge"><span class="gauge-fill" id="hud-gauge-fill"></span></span>
           </span>
         </div>
       </div>
+      <div class="fever" id="hud-fever" hidden>
+        <span class="fever-fill" id="hud-fever-fill"></span>
+      </div>
     </header>
-
-    <div class="fever" id="hud-fever" hidden>
-      <span class="fever-label">FEVER ×2</span>
-      <span class="fever-bar"><span class="fever-fill" id="hud-fever-fill"></span></span>
-    </div>
 
     <div class="vsbar" id="vs-bar" hidden>
       <span class="vs-time" id="vs-time">3:00</span>
-      <span class="vs-rival"><span class="vs-name">相手</span><span class="vs-rscore" id="vs-rscore">0</span><span class="vs-rmult" id="vs-rmult">×1.0</span></span>
+      <span class="vs-rival"><span class="vs-name">RIVAL</span><span class="vs-rscore" id="vs-rscore">0</span><span class="vs-rmult" id="vs-rmult">×1.0</span></span>
       <span class="vs-prog"><span class="vs-prog-fill" id="vs-rprog"></span></span>
       <span class="vs-rstate" id="vs-rstate"></span>
     </div>
@@ -67,16 +65,16 @@
 
     <footer class="controls">
       <button class="ctl tier-hint" id="btn-hint" type="button">
-        <span class="ctl-label" id="btn-hint-label">ヒント</span>
+        <span class="ctl-label" id="btn-hint-label">HINT</span>
         <span class="ctl-sub" id="btn-hint-sub"></span>
       </button>
       <button class="ctl ctl-primary" id="btn-add" type="button">
-        <span class="ctl-label" id="btn-add-label">＋ 追加</span>
-        <span class="ctl-sub" id="add-stock" aria-label="追加の残り回数"></span>
+        <span class="ctl-label" id="btn-add-label">＋ ADD</span>
+        <span class="ctl-sub" id="add-stock" aria-label="Add stock"></span>
       </button>
       <button class="ctl" id="btn-menu" type="button">
-        <span class="ctl-label">メニュー</span>
-        <span class="ctl-sub" id="btn-sound-state">音 ON</span>
+        <span class="ctl-label">MENU</span>
+        <span class="ctl-sub" id="btn-sound-state">SFX ON</span>
       </button>
     </footer>
   </main>
@@ -105,13 +103,13 @@
       <button class="ctl stop" type="button" data-stop="2"><span class="ctl-label">STOP</span></button>
     </div>
     <div class="slot-pay">
-      <span><b>TEN×3</b> BIG</span><span><b>★★★</b> REG</span><span><b>同数×3</b> 数字×2</span><span><b>3つ合計10</b> ×8</span><span><b>足して10+★</b> ×3</span>
+      <span><b>TEN×3</b> BIG</span><span><b>★★★</b> REG</span><span><b>d×3</b> d×2</span><span><b>SUM 10</b> ×8</span><span><b>10+★</b> ×3</span>
     </div>
     <div class="slot-stats" id="slot-stats"></div>
     <footer class="controls slot-controls">
-      <button class="ctl" id="slot-bet" type="button"><span class="ctl-label">BET 10</span><span class="ctl-sub">5 ライン</span></button>
+      <button class="ctl" id="slot-bet" type="button"><span class="ctl-label">BET 10</span><span class="ctl-sub">5 LINES</span></button>
       <button class="ctl ctl-primary" id="slot-start" type="button"><span class="ctl-label">START</span><span class="ctl-sub"></span></button>
-      <button class="ctl" id="slot-menu" type="button"><span class="ctl-label">メニュー</span><span class="ctl-sub">音・タイトル</span></button>
+      <button class="ctl" id="slot-menu" type="button"><span class="ctl-label">MENU</span><span class="ctl-sub">SOUND · TITLE</span></button>
     </footer>
   </section>
 
