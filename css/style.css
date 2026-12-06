@@ -131,15 +131,9 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   box-shadow:0 0 10px rgba(240,98,146,0.75);
   transition:width 0.25s linear;
 }
-body.fever { --grid-color:rgba(240,98,146,0.55); animation:fever-bg 1.2s ease-in-out infinite alternate; }
-@keyframes fever-bg { 0%{background:#0c0d11} 100%{background:#1a0e1c} }
-body.fever .hud, body.fever .controls { border-color:rgba(240,98,146,0.5); }
-body.fever:not(.classic)::before {
-  content:''; position:fixed; inset:0; pointer-events:none; z-index:1;
-  box-shadow:inset 0 0 28px 0px rgba(240,98,146,0.22);
-  animation:fever-edge 0.9s ease-in-out infinite alternate;
-}
-@keyframes fever-edge { 0%{box-shadow:inset 0 0 18px 0px rgba(240,98,146,0.14)} 100%{box-shadow:inset 0 0 36px 0px rgba(167,139,250,0.28)} }
+body.fever { --grid-color:rgba(240,98,146,0.22); animation:fever-bg 1.4s ease-in-out infinite alternate; }
+@keyframes fever-bg { 0%{background:var(--bg)} 100%{background:color-mix(in srgb, var(--bg) 88%, var(--rose))} }
+body.fever .hud { border-color:rgba(240,98,146,0.45); }
 /* :where() で詳細度を 0 に下げ、selected / scope / removing / shake / 特殊タイルが上書きされないようにする */
 :where(body.fever:not(.classic) .cell:not(.empty)) { animation:fever-cell 1.4s ease-in-out infinite alternate; }
 @keyframes fever-cell {
@@ -162,18 +156,13 @@ body.fever:not(.classic) #hud-score-label { color:var(--rose); letter-spacing:2.
   will-change:transform;
   /* 方眼の 1px 線(タイル上端 0..1px と左端 0..1px)を .board のセル枠と 0px ズレで一致させ、スクロールもネイティブ同期 */
   background-image:
-    linear-gradient(to bottom, color-mix(in srgb, var(--grid-color, var(--border)) calc(38% + var(--glow) * 32% + var(--beat) * 18%), transparent) 1px, transparent 1px),
-    linear-gradient(to right, color-mix(in srgb, var(--grid-color, var(--border)) calc(38% + var(--glow) * 32% + var(--beat) * 18%), transparent) 1px, transparent 1px);
+    linear-gradient(to bottom, color-mix(in srgb, var(--grid-color, var(--border)) calc(34% + var(--glow) * 18% + var(--beat) * 10%), transparent) 1px, transparent 1px),
+    linear-gradient(to right, color-mix(in srgb, var(--grid-color, var(--border)) calc(34% + var(--glow) * 18% + var(--beat) * 10%), transparent) 1px, transparent 1px);
   background-size:var(--cell) var(--cell);
   background-position:var(--board-x) var(--board-y);
   background-attachment:local;
-  box-shadow:inset 0 0 calc(10px + var(--glow) * 65px + var(--beat) * 28px) color-mix(in srgb, var(--heat) calc(var(--glow) * 40% + var(--beat) * 16%), transparent);
 }
-.board-wrap.gridflash { animation:board-gridflash 0.4s ease-out; }
-@keyframes board-gridflash {
-  0%{box-shadow:inset 0 0 70px color-mix(in srgb, var(--heat) 60%, transparent)}
-  100%{box-shadow:inset 0 0 calc(10px + var(--glow) * 65px) color-mix(in srgb, var(--heat) calc(var(--glow) * 40%), transparent)}
-}
+.board-wrap.gridflash { animation:none; }
 .app.punch { animation:punch 0.24s cubic-bezier(.2,1.4,.4,1); }
 @keyframes punch { 0%{transform:scale(1)} 35%{transform:scale(1.02)} 100%{transform:scale(1)} }
 .board-wrap::-webkit-scrollbar { display:none; }
@@ -804,7 +793,7 @@ body[data-theme="ivory"] {
   --text:#1f232c; --text-muted:#545b6b; --text-dim:#767e91;
   --blue:#2563eb; --green:#059669; --amber:#d97706; --rose:#db2777; --red:#dc2626; --purple:#7c3aed;
 }
-body[data-theme="ivory"].fever { --grid-color:rgba(219,39,119,0.4); animation:fever-bg-light 1.2s ease-in-out infinite alternate; }
+body[data-theme="ivory"].fever { --grid-color:rgba(219,39,119,0.22); animation:fever-bg-light 1.4s ease-in-out infinite alternate; }
 @keyframes fever-bg-light { 0%{background:#f4f1ea} 100%{background:#fce7f3} }
 body[data-theme="ivory"] .cell.selected { color:#1f232c; background:#fff; }
 body[data-theme="ivory"] .ctl-primary .ctl-label,
