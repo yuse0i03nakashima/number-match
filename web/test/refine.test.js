@@ -142,3 +142,11 @@ test('SLOT: BONUS 持ち越しフラグが保存・復元され、持ち越し�
   assert.deepEqual(slot2.flag, { role: 'big' });
   assert.equal(slot2.betLocked, true);
 });
+
+test('CSS: body に付与されるクラス(fever/slot 等)と非限定セレクタが衝突しない', () => {
+  const css = readFileSync(new URL('../css/style.css', import.meta.url), 'utf8');
+  const bodyClasses = ['fever', 'slot', 'classic', 'hard', 'rogue', 'skill', 'vs', 'color-pairs'];
+  const re = new RegExp(`(?:^|[},\\s])\\.(${bodyClasses.join('|')})(?![\\w-])`, 'gm');
+  const hits = [...css.matchAll(re)].map((m) => m[0].trim());
+  assert.deepEqual(hits, [], `body クラスと衝突するセレクタが存在: ${hits.join(', ')}`);
+});
