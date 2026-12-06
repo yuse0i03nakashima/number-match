@@ -234,7 +234,10 @@ export class FX {
 
   draw() {
     const ctx = this.ctx;
-    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.restore();
 
     if (this.flashColor) {
       ctx.globalAlpha = 1 - this.flashAge / 0.18;

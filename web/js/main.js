@@ -502,9 +502,12 @@ async function boot() {
       fx.freeze(50);
       await sleep(60);
       if (gen !== navGen) return;
+      const wb = ui.boardWrap.getBoundingClientRect();
       for (const r of new Set([Math.floor(ev.i / WIDTH), Math.floor(ev.j / WIDTH)])) {
         const rr = ui.rowRect(r);
-        if (rr) { fx.rowSweep(rr.y, rr.h, color); fx.rowSweep(rr.y, rr.h, PALETTE.white); }
+        if (rr && rr.y >= wb.top - 2 && rr.y + rr.h <= wb.bottom + 2) {
+          fx.rowSweep(rr.y, rr.h, color); fx.rowSweep(rr.y, rr.h, PALETTE.white);
+        }
       }
       fx.ring(mx, my, color, 150);
       fx.burst(mx, my, { color: PALETTE.white, count: Math.round(44 * fxScale), power: 1.5, size: 3.5 });
@@ -531,11 +534,14 @@ async function boot() {
       if (gen !== navGen) return;
       ui.markRowsRemoving(ev.clearedRows);
       punch();
+      const wb = ui.boardWrap.getBoundingClientRect();
       for (const rIdx of ev.clearedRows) {
         const rr = ui.rowRect(rIdx);
         if (!rr) continue;
-        fx.rowSweep(rr.y, rr.h, color);
-        if (boost >= 1) fx.rowSweep(rr.y, rr.h, streakColor);
+        if (rr.y >= wb.top - 2 && rr.y + rr.h <= wb.bottom + 2) {
+          fx.rowSweep(rr.y, rr.h, color);
+          if (boost >= 1) fx.rowSweep(rr.y, rr.h, streakColor);
+        }
         for (let k = 0; k < WIDTH; k++) {
           const cc = ui.cellCenter(rIdx * WIDTH + k);
           if (!cc) continue;
@@ -595,7 +601,10 @@ async function boot() {
     ui.markRowsRemoving([ev.row]);
     punch();
     if (r) {
-      fx.rowSweep(r.y, r.h, PALETTE.rose); fx.rowSweep(r.y, r.h, PALETTE.white);
+      const wb = ui.boardWrap.getBoundingClientRect();
+      if (r.y >= wb.top - 2 && r.y + r.h <= wb.bottom + 2) {
+        fx.rowSweep(r.y, r.h, PALETTE.rose); fx.rowSweep(r.y, r.h, PALETTE.white);
+      }
       for (let k = 0; k < WIDTH; k++) {
         const cc = ui.cellCenter(ev.row * WIDTH + k);
         if (!cc) continue;
@@ -765,6 +774,9 @@ async function boot() {
     busy = true;
     const maxLives = game.cfg.lives.max;
     if (!ev._replay) {
+      document.body.classList.remove('fever');
+      document.getElementById('hud-fever').hidden = true;
+      document.getElementById('hud-score-label').textContent = 'SCORE';
       if (ev.reason === 'giveUp') sound.giveUp(); else sound.fail();
       vibrate([80, 50, 80]);
       if (!ev.classic) ui.renderLives(ev.lives + 1, maxLives, { lost: true });
@@ -805,6 +817,9 @@ async function boot() {
   async function onRunOver(ev) {
     const gen = navGen;
     busy = true;
+    document.body.classList.remove('fever');
+    document.getElementById('hud-fever').hidden = true;
+    document.getElementById('hud-score-label').textContent = 'SCORE';
     sound.runOver(); vibrate([120, 80, 200]);
     ui.renderLives(1, game.cfg.lives.max, { lost: true });
     fx.flash('rgba(239,68,68,0.25)');
@@ -830,6 +845,9 @@ async function boot() {
   }
 
   function showComplete(ev) {
+    document.body.classList.remove('fever');
+    document.getElementById('hud-fever').hidden = true;
+    document.getElementById('hud-score-label').textContent = 'SCORE';
     fx.fireworks(12);
     sound.stageClear();
     const card = ui.showOverlay(`
@@ -864,6 +882,9 @@ async function boot() {
   function showTitle() {
     navGen += 1;
     busy = false; queuedTap = null; titleShown = true;
+    document.body.classList.remove('fever');
+    document.getElementById('hud-fever').hidden = true;
+    document.getElementById('hud-score-label').textContent = 'SCORE';
     bgm.stop(0.3);
     if (slotActive) leaveSlot();
     try { localStorage.setItem('numbermatch.tab', titleTab); } catch { /* 無視 */ }
